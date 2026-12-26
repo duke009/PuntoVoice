@@ -19,4 +19,5 @@
 - Настройки: модель, микрофон, способ вставки, авто-пробел, индикатор, автозапуск при входе в Windows.
 - Single-instance, автозапуск через реестр, локальные журналы с ротацией.
 - Чистая архитектура (Core / Application / Infrastructure / App), 73 модульных теста xUnit, CI для GitHub Actions.
+- Автоматический GitHub Release по тегу `v*` (или вручную через Actions): self-contained и framework-dependent zip-сборки win-x64 + `SHA256SUMS.txt`.
 - Документация: `README.md`, `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`.

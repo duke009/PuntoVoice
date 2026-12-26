@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза (например 1.0.0). Будет создан тег v1.0.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  release:
+    name: Build, test & release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $tag = $env:INPUT_VERSION.Trim()
+            if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          } else {
+            $tag = $env:REF_NAME
+          }
+
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
+            throw "Некорректный тег/версия: '$tag'. Ожидается формат v1.2.3 или v1.2.3-beta.1"
+          }
+
+          $version = $tag.Substring(1)
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag (version $version)"
+
+      - name: Restore
+        run: dotnet restore PuntoVoice.sln
+
+      - name: Build
+        run: dotnet build PuntoVoice.sln -c Release --no-restore -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Test
+        run: dotnet test PuntoVoice.sln -c Release --no-build --verbosity normal
+
+      - name: Publish self-contained (win-x64)
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $out = 'dist/selfcontained'
+          dotnet publish 'src/PuntoVoice.App/PuntoVoice.App.csproj' `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=$version `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:PublishReadyToRun=false `
+            -o $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/PuntoVoice-$version-win-x64-selfcontained.zip" -CompressionLevel Optimal
+
+      - name: Publish framework-dependent (win-x64)
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $out = 'dist/framework-dependent'
+          dotnet publish 'src/PuntoVoice.App/PuntoVoice.App.csproj' `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:Version=$version `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:PublishReadyToRun=false `
+            -o $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/PuntoVoice-$version-win-x64-framework-dependent.zip" -CompressionLevel Optimal
+
+      - name: Generate SHA256SUMS
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -Filter '*.zip' |
+            Sort-Object Name |
+            ForEach-Object {
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+            } |
+            Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
+          Get-Content -LiteralPath 'dist/SHA256SUMS.txt'
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: PuntoVoice ${{ steps.version.outputs.tag }}
+          body: |
+            ## PuntoVoice ${{ steps.version.outputs.version }}
+
+            Офлайн голосовой ввод для Windows по удержанию `Shift+Space`.
+
+            ### Скачать
+
+            - **`PuntoVoice-${{ steps.version.outputs.version }}-win-x64-selfcontained.zip`** — рекомендуется: .NET Runtime уже внутри. Распакуйте архив и запустите `PuntoVoice.exe`.
+            - **`PuntoVoice-${{ steps.version.outputs.version }}-win-x64-framework-dependent.zip`** — компактный вариант, требует установленный .NET 8 Desktop Runtime.
+            - **`SHA256SUMS.txt`** — контрольные суммы SHA-256 для архивов.
+
+            При первом запуске модель распознавания `base` (≈141 МБ) скачается автоматически.
+            Для полностью офлайн-старта положите `ggml-base.bin` в `%LOCALAPPDATA%\PuntoVoice\models`.
+
+            Подробности и настройки — в [README](https://github.com/${{ github.repository }}/blob/main/README.md).
+          files: |
+            dist/PuntoVoice-${{ steps.version.outputs.version }}-win-x64-selfcontained.zip
+            dist/PuntoVoice-${{ steps.version.outputs.version }}-win-x64-framework-dependent.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
+          draft: false

@@ -1,10 +1,27 @@
 # PuntoVoice
 
+[![CI](https://github.com/duke009/PuntoVoice/actions/workflows/ci.yml/badge.svg)](https://github.com/duke009/PuntoVoice/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/duke009/PuntoVoice?include_prereleases&sort=semver)](https://github.com/duke009/PuntoVoice/releases/latest)
+
 Резидентное приложение для Windows: **офлайн голосовой ввод по удержанию `Shift+Space`** в любое активное поле ввода.
 
 Зажимаете `Shift` и `Space` (пробел), говорите, отпускаете клавиши — распознанный текст вставляется в позицию курсора. Язык распознавания определяется по **текущей раскладке клавиатуры активного окна**: русская раскладка → `ru`, английская → `en`.
 
 Всё распознавание выполняется локально на CPU через [Whisper.net](https://github.com/sandrohanea/whisper.net) (обёртка над `whisper.cpp`). Интернет нужен только один раз — чтобы скачать файл модели. Дальше приложение полностью офлайн.
+
+---
+
+## Скачать
+
+Готовые сборки публикуются в [GitHub Releases](https://github.com/duke009/PuntoVoice/releases/latest):
+
+| Файл | Что это |
+|---|---|
+| `PuntoVoice-<версия>-win-x64-selfcontained.zip` | **Рекомендуется.** Самодостаточная сборка: .NET Runtime уже внутри. Распакуйте архив и запустите `PuntoVoice.exe`. |
+| `PuntoVoice-<версия>-win-x64-framework-dependent.zip` | Компактный вариант. Требует установленный [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0). |
+| `SHA256SUMS.txt` | Контрольные суммы SHA-256 для архивов. |
+
+Модель распознавания (`ggml-base.bin`, ≈141 МБ) в архив не входит: она скачается автоматически при первом запуске. Для полностью офлайн-старта положите файл модели в `%LOCALAPPDATA%\PuntoVoice\models`.
 
 ---
 
@@ -56,6 +73,21 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -SelfContained -Zip
 
 Результат: `publish\win-x64\PuntoVoice.exe` (и архив `publish\PuntoVoice-win-x64.zip` при `-Zip`).
 Модель в архив не входит — она скачивается при первом запуске или кладётся в `%LOCALAPPDATA%\PuntoVoice\models` вручную.
+
+### Релизы на GitHub
+
+Релиз собирается автоматически workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) и создаёт GitHub Release с двумя zip-архивами и `SHA256SUMS.txt`.
+
+**Способ 1 — тег (основной):**
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+**Способ 2 — вручную:** вкладка **Actions → Release → Run workflow**, указать версию (например `1.0.0`) — workflow создаст тег `v1.0.0`, соберёт проект, прогонит тесты и опубликует релиз.
+
+После завершения workflow файлы появятся на странице [Releases](https://github.com/duke009/PuntoVoice/releases/latest).
 
 ---
 
@@ -230,7 +262,8 @@ dotnet test PuntoVoice.sln -c Release
 ```text
 PuntoVoice/
 ├─ .github/
-│  ├─ workflows/ci.yml            # GitHub Actions: restore → build → test → publish
+│  ├─ workflows/ci.yml            # CI: restore → build → test → artifact
+│  ├─ workflows/release.yml       # Release по тегу v*: self-contained + framework-dependent zip → GitHub Release
 │  └─ ISSUE_TEMPLATE/             # шаблоны баг-репортов и идей
 ├─ docs/ARCHITECTURE.md
 ├─ scripts/publish.ps1
