@@ -34,6 +34,7 @@ internal sealed class StatusOverlayForm : Form
     private string _title = string.Empty;
     private string _subtitle = string.Empty;
     private string _badge = string.Empty;
+    private InputLanguage? _badgeLanguage;
     private Color _accent = Color.FromArgb(122, 92, 255);
     private double? _progress;
     private float _targetLevel;
@@ -88,8 +89,9 @@ internal sealed class StatusOverlayForm : Form
     {
         _visualState = OverlayVisualState.Recording;
         _title = "Слушаю…";
-        _subtitle = "Отпустите Shift+Space — текст вставится в активное поле";
+        _subtitle = "Отпустите Shift+Space — текст появится в поле";
         _badge = language.ToShortLabel();
+        _badgeLanguage = language;
         _accent = Color.FromArgb(255, 92, 92);
         _progress = null;
         _targetLevel = 0f;
@@ -103,8 +105,9 @@ internal sealed class StatusOverlayForm : Form
         _title = title;
         _subtitle = subtitle ?? (language is null
             ? "Офлайн-распознавание Whisper"
-            : $"Офлайн-распознавание Whisper • {language.Value.ToDisplayName()}");
+            : $"Whisper офлайн • {language.Value.ToDisplayName()}");
         _badge = language?.ToShortLabel() ?? string.Empty;
+        _badgeLanguage = language;
         _accent = Color.FromArgb(122, 140, 255);
         _progress = null;
         ShowPersistent();
@@ -116,6 +119,7 @@ internal sealed class StatusOverlayForm : Form
         _title = title;
         _subtitle = subtitle;
         _badge = string.Empty;
+        _badgeLanguage = null;
         _accent = Color.FromArgb(122, 92, 255);
         _progress = fraction;
         ShowPersistent();
@@ -138,6 +142,7 @@ internal sealed class StatusOverlayForm : Form
         _title = title;
         _subtitle = subtitle;
         _badge = string.Empty;
+        _badgeLanguage = null;
         _accent = severity switch
         {
             NotificationSeverity.Success => Color.FromArgb(46, 204, 113),
@@ -433,6 +438,78 @@ internal sealed class StatusOverlayForm : Form
         graphics.DrawString(symbol, _symbolFont, textBrush, textRect, format);
     }
 
+    private void DrawFlag(Graphics graphics, RectangleF flagRect, InputLanguage language)
+    {
+        float radius = Math.Max(2f, S(3f));
+        GraphicsState state = graphics.Save();
+        try
+        {
+            using GraphicsPath clipPath = CreateRoundedRectangle(flagRect, radius);
+            graphics.SetClip(clipPath, CombineMode.Intersect);
+
+            if (language == InputLanguage.Russian)
+            {
+                float stripeHeight = flagRect.Height / 3f;
+                using var white = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
+                using var blue = new SolidBrush(Color.FromArgb(255, 0, 57, 166));
+                using var red = new SolidBrush(Color.FromArgb(255, 213, 43, 30));
+                graphics.FillRectangle(white, flagRect.X, flagRect.Y, flagRect.Width, stripeHeight + 0.5f);
+                graphics.FillRectangle(blue, flagRect.X, flagRect.Y + stripeHeight, flagRect.Width, stripeHeight + 0.5f);
+                graphics.FillRectangle(red, flagRect.X, flagRect.Y + stripeHeight * 2f, flagRect.Width, stripeHeight + 0.5f);
+            }
+            else
+            {
+                // Упрощённый флаг США: 13 полос и синий кантон со звёздами.
+                float stripeHeight = flagRect.Height / 13f;
+                using var white = new SolidBrush(Color.FromArgb(255, 255, 255, 255));
+                using var red = new SolidBrush(Color.FromArgb(255, 178, 34, 52));
+                graphics.FillRectangle(white, flagRect);
+                for (int stripe = 0; stripe < 13; stripe += 2)
+                {
+                    graphics.FillRectangle(
+                        red,
+                        flagRect.X,
+                        flagRect.Y + stripe * stripeHeight,
+                        flagRect.Width,
+                        stripeHeight + 0.6f);
+                }
+
+                var canton = new RectangleF(
+                    flagRect.X,
+                    flagRect.Y,
+                    flagRect.Width * 0.44f,
+                    flagRect.Height * 7f / 13f + 0.3f);
+                using var navy = new SolidBrush(Color.FromArgb(255, 60, 59, 110));
+                graphics.FillRectangle(navy, canton);
+
+                using var starBrush = new SolidBrush(Color.White);
+                float starRadius = Math.Max(0.7f, flagRect.Height * 0.045f);
+                for (int row = 0; row < 3; row++)
+                {
+                    for (int column = 0; column < 4; column++)
+                    {
+                        float starX = canton.X + canton.Width * (0.17f + column * 0.22f);
+                        float starY = canton.Y + canton.Height * (0.22f + row * 0.28f);
+                        graphics.FillEllipse(
+                            starBrush,
+                            starX - starRadius,
+                            starY - starRadius,
+                            starRadius * 2f,
+                            starRadius * 2f);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
+
+        using GraphicsPath borderPath = CreateRoundedRectangle(flagRect, radius);
+        using var borderPen = new Pen(Color.FromArgb(110, 255, 255, 255), Math.Max(1f, _scale * 0.8f));
+        graphics.DrawPath(borderPen, borderPath);
+    }
+
     private void DrawTexts(Graphics graphics)
     {
         bool hasProgress = _visualState == OverlayVisualState.Loading && _progress is not null;
@@ -440,8 +517,9 @@ internal sealed class StatusOverlayForm : Form
             ? $"{Math.Clamp(_progress!.Value, 0d, 1d) * 100d:F0}%"
             : _badge;
 
+        bool showFlag = !hasProgress && badgeText.Length > 0 && _badgeLanguage is not null;
         float rightPadding = S(20f);
-        float badgeWidth = hasProgress ? S(58f) : S(46f);
+        float badgeWidth = hasProgress ? S(58f) : showFlag ? S(78f) : S(46f);
         float badgeHeight = S(28f);
         float textLeft = S(76f);
         float textRight = Width - rightPadding - (badgeText.Length > 0 ? badgeWidth + S(12f) : 0f);
@@ -498,7 +576,29 @@ internal sealed class StatusOverlayForm : Form
                 Alignment = StringAlignment.Center,
                 LineAlignment = StringAlignment.Center
             };
-            graphics.DrawString(badgeText, _badgeFont, badgeBrush, badgeRect, badgeFormat);
+
+            if (showFlag)
+            {
+                float flagWidth = S(24f);
+                float flagHeight = S(16f);
+                var flagRect = new RectangleF(
+                    badgeRect.X + S(10f),
+                    badgeRect.Y + (badgeRect.Height - flagHeight) / 2f,
+                    flagWidth,
+                    flagHeight);
+                DrawFlag(graphics, flagRect, _badgeLanguage!.Value);
+
+                var textRect = new RectangleF(
+                    flagRect.Right + S(4f),
+                    badgeRect.Y,
+                    badgeRect.Right - S(8f) - (flagRect.Right + S(4f)),
+                    badgeRect.Height);
+                graphics.DrawString(badgeText, _badgeFont, badgeBrush, textRect, badgeFormat);
+            }
+            else
+            {
+                graphics.DrawString(badgeText, _badgeFont, badgeBrush, badgeRect, badgeFormat);
+            }
         }
 
         if (hasProgress)
