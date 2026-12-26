@@ -3,6 +3,8 @@
 [![CI](https://github.com/duke009/PuntoVoice/actions/workflows/ci.yml/badge.svg)](https://github.com/duke009/PuntoVoice/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/duke009/PuntoVoice?include_prereleases&sort=semver)](https://github.com/duke009/PuntoVoice/releases/latest)
 
+![PuntoVoice](docs/images/punto-voice-hero.png)
+
 Резидентное приложение для Windows: **офлайн голосовой ввод по удержанию `Shift+Space`** в любое активное поле ввода.
 
 Зажимаете `Shift` и `Space` (пробел), говорите, отпускаете клавиши — распознанный текст вставляется в позицию курсора. Язык распознавания определяется по **текущей раскладке клавиатуры активного окна**: русская раскладка → `ru`, английская → `en`.
