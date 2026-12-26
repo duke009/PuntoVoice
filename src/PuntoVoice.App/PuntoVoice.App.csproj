@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>PuntoVoice.App</RootNamespace>
+    <AssemblyName>PuntoVoice</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\PuntoVoice.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <Product>PuntoVoice</Product>
+    <Description>PuntoVoice — офлайн голосовой ввод по удержанию Shift+Space для Windows</Description>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\PuntoVoice.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PuntoVoice.Core\PuntoVoice.Core.csproj" />
+    <ProjectReference Include="..\PuntoVoice.Application\PuntoVoice.Application.csproj" />
+    <ProjectReference Include="..\PuntoVoice.Infrastructure\PuntoVoice.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

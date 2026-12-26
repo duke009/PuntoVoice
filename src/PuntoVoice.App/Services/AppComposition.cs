@@ -1,0 +1,116 @@
+using PuntoVoice.Application;
+using PuntoVoice.Application.Abstractions;
+using PuntoVoice.Core;
+using PuntoVoice.Infrastructure;
+using PuntoVoice.Infrastructure.Audio;
+using PuntoVoice.Infrastructure.Input;
+using PuntoVoice.Infrastructure.Logging;
+using PuntoVoice.Infrastructure.Settings;
+using PuntoVoice.Infrastructure.Speech;
+using PuntoVoice.Infrastructure.Startup;
+
+namespace PuntoVoice.App.Services;
+
+internal sealed class AppComposition : IDisposable
+{
+    private readonly RollingFileLogger _fileLogger;
+    private int _disposed;
+
+    public AppComposition()
+    {
+        Paths = new AppPaths();
+        Paths.EnsureDirectories();
+
+        _fileLogger = new RollingFileLogger(Paths.LogsDirectory);
+        Logger = _fileLogger;
+        Logger.Info($"PuntoVoice запускается. Каталог данных: {Paths.BaseDirectory}");
+
+        SettingsStore = new JsonSettingsStore(Paths.SettingsFile, Logger);
+        ModelCatalog = new WhisperModelCatalog();
+        ModelManager = new WhisperModelManager(Paths.ModelsDirectory, ModelCatalog, Logger);
+        Recognizer = new WhisperSpeechRecognizer(ModelManager, Logger);
+        Recorder = new WaveInAudioRecorder(Logger);
+        TextInjector = new WindowsTextInjector(Logger);
+        LayoutProvider = new KeyboardLayoutService();
+        DeviceCatalog = new WaveInAudioDeviceCatalog(Logger);
+        HotkeySource = new PushToTalkHotkeySource(LayoutProvider, Logger);
+
+        string executablePath = Environment.ProcessPath ?? string.Empty;
+        StartupManager = new RegistryStartupManager(executablePath, Logger);
+
+        Notifier = new ForwardingUserNotifier();
+        Controller = new VoiceInputController(
+            Recorder,
+            Recognizer,
+            TextInjector,
+            SettingsStore,
+            Notifier,
+            Logger);
+    }
+
+    public AppPaths Paths { get; }
+
+    public IAppLogger Logger { get; }
+
+    public ISettingsStore SettingsStore { get; }
+
+    public WhisperModelCatalog ModelCatalog { get; }
+
+    public WhisperModelManager ModelManager { get; }
+
+    public WhisperSpeechRecognizer Recognizer { get; }
+
+    public WaveInAudioRecorder Recorder { get; }
+
+    public WindowsTextInjector TextInjector { get; }
+
+    public KeyboardLayoutService LayoutProvider { get; }
+
+    public WaveInAudioDeviceCatalog DeviceCatalog { get; }
+
+    public PushToTalkHotkeySource HotkeySource { get; }
+
+    public RegistryStartupManager StartupManager { get; }
+
+    public ForwardingUserNotifier Notifier { get; }
+
+    public VoiceInputController Controller { get; }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            HotkeySource.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Ошибка остановки клавиатурного хука.", ex);
+        }
+
+        try
+        {
+            Controller.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Ошибка остановки контроллера голосового ввода.", ex);
+        }
+
+        try
+        {
+            ModelManager.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Ошибка освобождения менеджера моделей.", ex);
+        }
+
+        Logger.Info("PuntoVoice остановлен.");
+        _fileLogger.Dispose();
+    }
+}

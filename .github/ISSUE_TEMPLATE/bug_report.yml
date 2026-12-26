@@ -1,0 +1,58 @@
+name: Баг-репорт
+description: Сообщить о проблеме в PuntoVoice
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за сообщение! Перед созданием issue проверь, нет ли уже похожего.
+        Логи лежат в `%LOCALAPPDATA%\PuntoVoice\logs\puntovoice.log`.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Что произошло
+      description: Опиши проблему и ожидаемое поведение.
+      placeholder: При удержании Shift+Space ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Запустить PuntoVoice.exe
+        2. Поставить курсор в ...
+        3. Удерживать Shift+Space ...
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Версия Windows
+      placeholder: Windows 10 22H2 (19045) / Windows 11 24H2
+    validations:
+      required: true
+
+  - type: input
+    id: target-app
+    attributes:
+      label: Целевое приложение и раскладка
+      placeholder: Chrome, раскладка RU / Telegram Desktop, раскладка EN
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи
+      description: Фрагмент `%LOCALAPPDATA%\PuntoVoice\logs\puntovoice.log` вокруг момента ошибки.
+      render: text
+
+  - type: input
+    id: version
+    attributes:
+      label: Версия PuntoVoice
+      placeholder: 1.0.0

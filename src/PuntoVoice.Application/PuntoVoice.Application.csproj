@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>PuntoVoice.Application</RootNamespace>
+    <AssemblyName>PuntoVoice.Application</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PuntoVoice.Core\PuntoVoice.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-test:
+    name: Build & Test (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore PuntoVoice.sln
+
+      - name: Build
+        run: dotnet build PuntoVoice.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test PuntoVoice.sln -c Release --no-build --verbosity normal
+
+      - name: Publish (win-x64, framework-dependent)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuntoVoice-win-x64
+          path: publish/win-x64
+          if-no-files-found: error
+          retention-days: 7
