@@ -8,9 +8,9 @@
     <AssemblyName>PuntoVoice</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\PuntoVoice.ico</ApplicationIcon>
-    <Version>1.0.1</Version>
-    <FileVersion>1.0.1.0</FileVersion>
-    <InformationalVersion>1.0.1</InformationalVersion>
+    <Version>1.0.2</Version>
+    <FileVersion>1.0.2.0</FileVersion>
+    <InformationalVersion>1.0.2</InformationalVersion>
     <Product>PuntoVoice</Product>
     <Description>PuntoVoice — офлайн голосовой ввод по удержанию Shift+Space для Windows</Description>
     <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>

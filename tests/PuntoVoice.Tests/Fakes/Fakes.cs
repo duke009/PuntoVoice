@@ -70,6 +70,8 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
         set => Volatile.Write(ref _ready, value ? 1 : 0);
     }
 
+    public string RuntimeDescription { get; set; } = "CPU";
+
     public int InitializeCalls => Volatile.Read(ref _initializeCalls);
 
     public int RecognizeCalls => Volatile.Read(ref _recognizeCalls);
@@ -77,6 +79,8 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
     public string? LastModelId { get; private set; }
 
     public int LastThreadCount { get; private set; }
+
+    public bool? LastUseGpu { get; private set; }
 
     public InputLanguage? LastLanguage { get; private set; }
 
@@ -99,12 +103,14 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
     public Task InitializeAsync(
         string modelId,
         int threadCount,
+        bool useGpu,
         IProgress<ModelProgress>? progress,
         CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _initializeCalls);
         LastModelId = modelId;
         LastThreadCount = threadCount;
+        LastUseGpu = useGpu;
         progress?.Report(new ModelProgress(modelId, ModelProgressStage.Downloading, 50, 100));
 
         if (InitializeException is not null)

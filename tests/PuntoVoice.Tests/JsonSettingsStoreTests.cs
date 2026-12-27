@@ -50,6 +50,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             AppendTrailingSpace = false,
             ShowOverlay = false,
             LaunchAtStartup = true,
+            UseGpu = false,
             InputDeviceNumber = 2,
             MinRecordingDurationMs = 700,
             ThreadCount = 6,

@@ -125,6 +125,7 @@ jobs:
             ## PuntoVoice ${{ steps.version.outputs.version }}
 
             Офлайн голосовой ввод для Windows по удержанию `Shift+Space`.
+            GPU-ускорение через Vulkan для NVIDIA/AMD/Intel с автоматическим откатом на CPU.
 
             ### Скачать
 

@@ -6,9 +6,12 @@ public interface ISpeechRecognizer : IAsyncDisposable
 {
     bool IsReady { get; }
 
+    string RuntimeDescription { get; }
+
     Task InitializeAsync(
         string modelId,
         int threadCount,
+        bool useGpu,
         IProgress<ModelProgress>? progress,
         CancellationToken cancellationToken = default);
 

@@ -22,6 +22,8 @@ public sealed record AppSettings
 
     public bool LaunchAtStartup { get; init; }
 
+    public bool UseGpu { get; init; } = true;
+
     public int InputDeviceNumber { get; init; } = -1;
 
     public int MinRecordingDurationMs { get; init; } = 350;

@@ -324,6 +324,23 @@ public sealed class VoiceInputControllerTests
     }
 
     [Fact]
+    public async Task UpdateSettings_UseGpuChange_IsSavedAndRequiresRestart()
+    {
+        await using var harness = new Harness();
+        await harness.Controller.InitializeAsync();
+        Assert.True(harness.Recognizer.LastUseGpu);
+
+        AppSettings gpuOff = harness.Controller.CurrentSettings with { UseGpu = false };
+        await harness.Controller.UpdateSettingsAsync(gpuOff);
+
+        Assert.Equal(1, harness.Recognizer.InitializeCalls);
+        Assert.False(harness.SettingsStore.Saved!.UseGpu);
+        Assert.False(harness.Controller.CurrentSettings.UseGpu);
+        Assert.True(harness.Notifier.HasMessage(NotificationSeverity.Info, "после перезапуска"));
+        Assert.True(harness.Controller.IsReady);
+    }
+
+    [Fact]
     public async Task InjectorFailure_NotifiesAndAllowsNextAttempt()
     {
         await using var harness = new Harness();

@@ -14,6 +14,7 @@ public sealed class AppSettingsTests
         Assert.True(normalized.AppendTrailingSpace);
         Assert.True(normalized.ShowOverlay);
         Assert.False(normalized.LaunchAtStartup);
+        Assert.True(normalized.UseGpu);
         Assert.Equal(-1, normalized.InputDeviceNumber);
         Assert.Equal(350, normalized.MinRecordingDurationMs);
         Assert.Equal(0, normalized.ThreadCount);

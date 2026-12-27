@@ -174,9 +174,22 @@ public sealed class VoiceInputController : IVoiceInputController
 
             bool modelChanged = !string.Equals(previous.ModelId, normalized.ModelId, StringComparison.OrdinalIgnoreCase);
             bool threadsChanged = ResolveThreadCount(previous) != ResolveThreadCount(normalized);
+            bool useGpuChanged = previous.UseGpu != normalized.UseGpu;
             _logger.Info("Настройки сохранены.");
 
-            if (modelChanged || threadsChanged)
+            if (useGpuChanged)
+            {
+                // Переключать GPU/CPU в одном процессе небезопасно для нативного Vulkan-рантайма,
+                // поэтому новая настройка применяется при следующем запуске приложения.
+                _logger.Info("Настройка GPU применится после перезапуска приложения.");
+                Notify(new UserNotification(
+                    modelChanged || threadsChanged
+                        ? "Настройки GPU и модели применятся после перезапуска PuntoVoice."
+                        : "Настройка GPU применится после перезапуска PuntoVoice.",
+                    NotificationSeverity.Info,
+                    ShowBalloon: false));
+            }
+            else if (modelChanged || threadsChanged)
             {
                 await ReloadRecognizerCoreAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -574,12 +587,15 @@ public sealed class VoiceInputController : IVoiceInputController
             try
             {
                 var progress = new DelegateProgress<ModelProgress>(RaiseProgress);
-                await _speechRecognizer.InitializeAsync(modelId, threads, progress, linkedCts.Token).ConfigureAwait(false);
+                await _speechRecognizer
+                    .InitializeAsync(modelId, threads, settings.UseGpu, progress, linkedCts.Token)
+                    .ConfigureAwait(false);
                 _recognizerInitializing = false;
                 _ready = true;
-                _logger.Info($"Распознаватель готов: модель '{modelId}'.");
+                string device = _speechRecognizer.RuntimeDescription;
+                _logger.Info($"Распознаватель готов: модель '{modelId}', устройство: {device}.");
                 Notify(new UserNotification(
-                    "Модель распознавания готова. Удерживайте Shift+Space и говорите.",
+                    $"Модель распознавания готова ({device}). Удерживайте Shift+Space и говорите.",
                     NotificationSeverity.Success));
             }
             catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)

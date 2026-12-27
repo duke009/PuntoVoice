@@ -15,6 +15,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _trailingSpaceCheck;
     private readonly CheckBox _overlayCheck;
     private readonly CheckBox _startupCheck;
+    private readonly CheckBox _gpuCheck;
     private readonly Icon _icon;
 
     public SettingsForm(
@@ -30,7 +31,7 @@ internal sealed class SettingsForm : Form
         Icon = _icon;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(248, 249, 252);
-        ClientSize = new Size(S(700f), S(480f));
+        ClientSize = new Size(S(700f), S(510f));
         Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -42,13 +43,13 @@ internal sealed class SettingsForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 11,
+            RowCount = 12,
             Padding = new Padding(S(22f), S(18f), S(22f), S(18f))
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(230f)));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        for (int row = 0; row < 9; row++)
+        for (int row = 0; row < 10; row++)
         {
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -171,6 +172,16 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(_startupCheck, 0, 8);
         layout.SetColumnSpan(_startupCheck, 2);
 
+        _gpuCheck = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _original.UseGpu,
+            Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
+            Text = "Использовать GPU (Vulkan), если доступен (при смене перезапустите приложение)"
+        };
+        layout.Controls.Add(_gpuCheck, 0, 9);
+        layout.SetColumnSpan(_gpuCheck, 2);
+
         var saveButton = new Button
         {
             AutoSize = false,
@@ -205,7 +216,7 @@ internal sealed class SettingsForm : Form
         buttonsPanel.Controls.Add(saveButton);
         buttonsPanel.Controls.Add(cancelButton);
 
-        layout.Controls.Add(buttonsPanel, 0, 10);
+        layout.Controls.Add(buttonsPanel, 0, 11);
         layout.SetColumnSpan(buttonsPanel, 2);
 
         Controls.Add(layout);
@@ -330,7 +341,8 @@ internal sealed class SettingsForm : Form
             InputDeviceNumber = device.Number,
             AppendTrailingSpace = _trailingSpaceCheck.Checked,
             ShowOverlay = _overlayCheck.Checked,
-            LaunchAtStartup = _startupCheck.Checked
+            LaunchAtStartup = _startupCheck.Checked,
+            UseGpu = _gpuCheck.Checked
         }).Normalize();
 
         DialogResult = DialogResult.OK;

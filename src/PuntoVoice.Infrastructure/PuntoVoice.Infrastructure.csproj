@@ -12,11 +12,18 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.8.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.8.1" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.8.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PuntoVoice.Core\PuntoVoice.Core.csproj" />
     <ProjectReference Include="..\PuntoVoice.Application\PuntoVoice.Application.csproj" />
   </ItemGroup>
+
+  <Target Name="RemoveLinuxVulkanRuntime" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Remove="$(NuGetPackageRoot)whisper.net.runtime.vulkan\1.8.1\build\linux-x64\*" />
+    </ItemGroup>
+  </Target>
 
 </Project>
