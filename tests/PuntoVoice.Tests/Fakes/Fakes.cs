@@ -186,6 +186,75 @@ internal sealed class FakeTextInjector : ITextInjector
     }
 }
 
+internal sealed class FakeTextPostProcessor : ITextPostProcessor
+{
+    private int _ensureCalls;
+    private int _correctCalls;
+
+    public int EnsureCalls => Volatile.Read(ref _ensureCalls);
+
+    public int CorrectCalls => Volatile.Read(ref _correctCalls);
+
+    public string Candidate { get; set; } = string.Empty;
+
+    public Exception? EnsureExceptionToThrow { get; set; }
+
+    public Exception? CorrectExceptionToThrow { get; set; }
+
+    public TaskCompletionSource? CorrectGate { get; set; }
+
+    public InputLanguage? LastLanguage { get; private set; }
+
+    public string? LastText { get; private set; }
+
+    public Task EnsureReadyAsync(
+        InputLanguage language,
+        IProgress<ModelProgress>? progress,
+        CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _ensureCalls);
+        LastLanguage = language;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (EnsureExceptionToThrow is not null)
+        {
+            throw EnsureExceptionToThrow;
+        }
+
+        progress?.Report(new ModelProgress(
+            language == InputLanguage.Russian ? "text-ru" : "text-en",
+            ModelProgressStage.Loading,
+            100,
+            100));
+        return Task.CompletedTask;
+    }
+
+    public async Task<string> CorrectAsync(
+        string text,
+        InputLanguage language,
+        CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _correctCalls);
+        LastLanguage = language;
+        LastText = text;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (CorrectExceptionToThrow is not null)
+        {
+            throw CorrectExceptionToThrow;
+        }
+
+        if (CorrectGate is not null)
+        {
+            await CorrectGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Candidate;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
 internal sealed class FakeSettingsStore : ISettingsStore
 {
     private int _saveCalls;

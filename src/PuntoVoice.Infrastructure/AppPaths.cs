@@ -8,6 +8,7 @@ public sealed class AppPaths
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PuntoVoice");
         ModelsDirectory = Path.Combine(BaseDirectory, "models");
+        TextModelsDirectory = Path.Combine(BaseDirectory, "text-models");
         LogsDirectory = Path.Combine(BaseDirectory, "logs");
         SettingsFile = Path.Combine(BaseDirectory, "settings.json");
     }
@@ -15,6 +16,8 @@ public sealed class AppPaths
     public string BaseDirectory { get; }
 
     public string ModelsDirectory { get; }
+
+    public string TextModelsDirectory { get; }
 
     public string LogsDirectory { get; }
 
@@ -24,6 +27,7 @@ public sealed class AppPaths
     {
         Directory.CreateDirectory(BaseDirectory);
         Directory.CreateDirectory(ModelsDirectory);
+        Directory.CreateDirectory(TextModelsDirectory);
         Directory.CreateDirectory(LogsDirectory);
     }
 }

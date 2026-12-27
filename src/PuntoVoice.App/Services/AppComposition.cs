@@ -5,6 +5,7 @@ using PuntoVoice.Infrastructure;
 using PuntoVoice.Infrastructure.Audio;
 using PuntoVoice.Infrastructure.Input;
 using PuntoVoice.Infrastructure.Logging;
+using PuntoVoice.Infrastructure.PostProcessing;
 using PuntoVoice.Infrastructure.Settings;
 using PuntoVoice.Infrastructure.Speech;
 using PuntoVoice.Infrastructure.Startup;
@@ -31,6 +32,9 @@ internal sealed class AppComposition : IDisposable
         Recognizer = new WhisperSpeechRecognizer(ModelManager, Logger);
         Recorder = new WaveInAudioRecorder(Logger);
         TextInjector = new WindowsTextInjector(Logger);
+        TextModelCatalog = new TextModelCatalog();
+        TextModelManager = new TextModelManager(Paths.TextModelsDirectory, TextModelCatalog, Logger);
+        TextPostProcessor = new LlamaTextPostProcessor(TextModelCatalog, TextModelManager, Logger);
         LayoutProvider = new KeyboardLayoutService();
         DeviceCatalog = new WaveInAudioDeviceCatalog(Logger);
         HotkeySource = new PushToTalkHotkeySource(LayoutProvider, Logger);
@@ -43,6 +47,7 @@ internal sealed class AppComposition : IDisposable
             Recorder,
             Recognizer,
             TextInjector,
+            TextPostProcessor,
             SettingsStore,
             Notifier,
             Logger);
@@ -63,6 +68,12 @@ internal sealed class AppComposition : IDisposable
     public WaveInAudioRecorder Recorder { get; }
 
     public WindowsTextInjector TextInjector { get; }
+
+    public TextModelCatalog TextModelCatalog { get; }
+
+    public TextModelManager TextModelManager { get; }
+
+    public LlamaTextPostProcessor TextPostProcessor { get; }
 
     public KeyboardLayoutService LayoutProvider { get; }
 
@@ -108,6 +119,15 @@ internal sealed class AppComposition : IDisposable
         catch (Exception ex)
         {
             Logger.Warn("Ошибка освобождения менеджера моделей.", ex);
+        }
+
+        try
+        {
+            TextModelManager.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Ошибка освобождения менеджера текстовых ИИ-моделей.", ex);
         }
 
         Logger.Info("PuntoVoice остановлен.");

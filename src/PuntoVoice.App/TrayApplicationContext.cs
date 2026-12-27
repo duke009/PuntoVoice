@@ -2,6 +2,7 @@ using PuntoVoice.App.Services;
 using PuntoVoice.Application;
 using PuntoVoice.Application.Abstractions;
 using PuntoVoice.Core;
+using PuntoVoice.Infrastructure.PostProcessing;
 using PuntoVoice.Infrastructure.Speech;
 using InputLanguage = PuntoVoice.Core.InputLanguage;
 
@@ -411,6 +412,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _statusItem.Text = "Распознавание…";
                 break;
 
+            case VoiceInputState.Polishing:
+                if (_settings.ShowOverlay)
+                {
+                    _overlay.ShowBusy("Улучшаю текст…", e.Language, "ИИ приводит текст в порядок");
+                }
+
+                UpdateTrayStatus("PuntoVoice: улучшаю текст…");
+                _statusItem.Text = "Улучшение текста…";
+                break;
+
             case VoiceInputState.Injecting:
                 if (_settings.ShowOverlay)
                 {
@@ -452,8 +463,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void HandleProgressOnUi(ModelProgress progress)
     {
+        bool isTextModel = progress.ModelId.StartsWith("text-", StringComparison.OrdinalIgnoreCase);
         string modelName = ResolveModelDisplayName(progress.ModelId);
         bool showOverlay = _services.Controller.CurrentSettings.ShowOverlay;
+        string loadingTitle = isTextModel
+            ? "Загрузка ИИ-модели для текста"
+            : "Загрузка модели распознавания";
+        string modelPrefix = isTextModel ? "ИИ-модель" : "Модель";
 
         if (progress.Stage == ModelProgressStage.Downloading)
         {
@@ -464,32 +480,32 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (fraction is double value && progress.TotalBytes is long totalBytes)
             {
                 long totalMegabytes = Math.Max(1, totalBytes / (1024 * 1024));
-                subtitle = $"Модель {modelName} • {receivedMegabytes} из {totalMegabytes} МБ";
-                UpdateTrayStatus($"PuntoVoice: загрузка модели {value * 100d:F0}%");
-                _statusItem.Text = $"Загрузка модели… {value * 100d:F0}%";
+                subtitle = $"{modelPrefix} {modelName} • {receivedMegabytes} из {totalMegabytes} МБ";
+                UpdateTrayStatus($"PuntoVoice: загрузка {(isTextModel ? "ИИ-модели" : "модели")} {value * 100d:F0}%");
+                _statusItem.Text = $"Загрузка {(isTextModel ? "ИИ-модели" : "модели")}… {value * 100d:F0}%";
             }
             else
             {
-                subtitle = $"Модель {modelName} • {receivedMegabytes} МБ";
-                UpdateTrayStatus("PuntoVoice: загрузка модели…");
-                _statusItem.Text = "Загрузка модели…";
+                subtitle = $"{modelPrefix} {modelName} • {receivedMegabytes} МБ";
+                UpdateTrayStatus($"PuntoVoice: загрузка {(isTextModel ? "ИИ-модели" : "модели")}…");
+                _statusItem.Text = $"Загрузка {(isTextModel ? "ИИ-модели" : "модели")}…";
             }
 
             if (showOverlay)
             {
-                _overlay.ShowLoading("Загрузка модели распознавания", subtitle, fraction);
+                _overlay.ShowLoading(loadingTitle, subtitle, fraction);
             }
         }
         else
         {
-            UpdateTrayStatus("PuntoVoice: загрузка модели в память…");
-            _statusItem.Text = "Загрузка модели в память…";
+            UpdateTrayStatus($"PuntoVoice: загрузка {(isTextModel ? "ИИ-модели" : "модели")} в память…");
+            _statusItem.Text = $"Загрузка {(isTextModel ? "ИИ-модели" : "модели")} в память…";
 
             if (showOverlay)
             {
                 _overlay.ShowLoading(
-                    "Загрузка модели в память",
-                    $"Модель {modelName} — это займёт несколько секунд",
+                    isTextModel ? "Загрузка ИИ-модели в память" : "Загрузка модели в память",
+                    $"{modelPrefix} {modelName} — это займёт несколько секунд",
                     null);
             }
         }
@@ -743,6 +759,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (_services.ModelCatalog.TryGet(modelId, out WhisperModelDescriptor descriptor))
         {
             return char.ToUpperInvariant(descriptor.Id[0]) + descriptor.Id[1..];
+        }
+
+        foreach (TextModelDescriptor textModel in _services.TextModelCatalog.All)
+        {
+            if (string.Equals(textModel.ProgressId, modelId, StringComparison.OrdinalIgnoreCase))
+            {
+                return textModel.DisplayName;
+            }
         }
 
         return modelId;

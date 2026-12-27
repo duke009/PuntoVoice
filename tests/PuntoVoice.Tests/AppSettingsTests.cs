@@ -15,6 +15,8 @@ public sealed class AppSettingsTests
         Assert.True(normalized.ShowOverlay);
         Assert.False(normalized.LaunchAtStartup);
         Assert.True(normalized.UseGpu);
+        Assert.True(normalized.UseTextPostProcessing);
+        Assert.Equal(8_000, normalized.TextPostProcessingTimeoutMs);
         Assert.Equal(-1, normalized.InputDeviceNumber);
         Assert.Equal(350, normalized.MinRecordingDurationMs);
         Assert.Equal(0, normalized.ThreadCount);
@@ -68,5 +70,17 @@ public sealed class AppSettingsTests
     public void Normalize_ReplacesBlankModelWithDefault()
     {
         Assert.Equal("base", new AppSettings { ModelId = "   " }.Normalize().ModelId);
+    }
+
+    [Theory]
+    [InlineData(0, 8_000)]
+    [InlineData(500, 1_000)]
+    [InlineData(8_000, 8_000)]
+    [InlineData(60_000, 30_000)]
+    public void Normalize_ClampsTextPostProcessingTimeout(int input, int expected)
+    {
+        Assert.Equal(
+            expected,
+            new AppSettings { TextPostProcessingTimeoutMs = input }.Normalize().TextPostProcessingTimeoutMs);
     }
 }

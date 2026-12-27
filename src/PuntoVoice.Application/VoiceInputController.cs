@@ -23,6 +23,7 @@ public sealed class VoiceInputController : IVoiceInputController
     private readonly IAudioRecorder _audioRecorder;
     private readonly ISpeechRecognizer _speechRecognizer;
     private readonly ITextInjector _textInjector;
+    private readonly ITextPostProcessor _textPostProcessor;
     private readonly ISettingsStore _settingsStore;
     private readonly IUserNotifier _notifier;
     private readonly IAppLogger _logger;
@@ -45,6 +46,7 @@ public sealed class VoiceInputController : IVoiceInputController
         IAudioRecorder audioRecorder,
         ISpeechRecognizer speechRecognizer,
         ITextInjector textInjector,
+        ITextPostProcessor textPostProcessor,
         ISettingsStore settingsStore,
         IUserNotifier notifier,
         IAppLogger logger)
@@ -52,6 +54,7 @@ public sealed class VoiceInputController : IVoiceInputController
         _audioRecorder = audioRecorder ?? throw new ArgumentNullException(nameof(audioRecorder));
         _speechRecognizer = speechRecognizer ?? throw new ArgumentNullException(nameof(speechRecognizer));
         _textInjector = textInjector ?? throw new ArgumentNullException(nameof(textInjector));
+        _textPostProcessor = textPostProcessor ?? throw new ArgumentNullException(nameof(textPostProcessor));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -260,6 +263,15 @@ public sealed class VoiceInputController : IVoiceInputController
         catch (Exception ex)
         {
             _logger.Warn("Ошибка освобождения распознавателя.", ex);
+        }
+
+        try
+        {
+            await _textPostProcessor.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Ошибка освобождения ИИ-постобработки текста.", ex);
         }
 
         _recognitionGate.Dispose();
@@ -490,6 +502,63 @@ public sealed class VoiceInputController : IVoiceInputController
             return;
         }
 
+        if (ShouldPostProcess(settings, text))
+        {
+            SetState(VoiceInputState.Polishing, language);
+            string trimmed = text.Trim();
+            try
+            {
+                var progress = new DelegateProgress<ModelProgress>(RaiseProgress);
+                await _textPostProcessor
+                    .EnsureReadyAsync(language, progress, sessionCts.Token)
+                    .ConfigureAwait(false);
+
+                using var polishCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+                polishCts.CancelAfter(settings.TextPostProcessingTimeoutMs);
+
+                string candidate = await _textPostProcessor
+                    .CorrectAsync(trimmed, language, polishCts.Token)
+                    .ConfigureAwait(false);
+
+                CorrectionDecision decision = TextCorrectionGuard.Validate(trimmed, candidate, language);
+                if (decision.Accepted)
+                {
+                    text = TranscriptFormatter.Format(decision.Text, settings.AppendTrailingSpace);
+                    _logger.Info($"ИИ-улучшение текста применено: {trimmed.Length} -> {text.Trim().Length} символов.");
+                }
+                else
+                {
+                    _logger.Info($"ИИ-улучшение текста отклонено ({decision.Reason}) — вставлен исходный текст.");
+                }
+            }
+            catch (OperationCanceledException) when (sessionCts.IsCancellationRequested)
+            {
+                _logger.Info("ИИ-улучшение текста отменено.");
+                ResetSession();
+                SetState(VoiceInputState.Idle, null);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.Warn(
+                    $"ИИ-улучшение текста не успело за {settings.TextPostProcessingTimeoutMs} мс — вставлен исходный текст.");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Ошибка ИИ-улучшения текста — вставлен исходный текст.", ex);
+                Notify(new UserNotification(
+                    "Не удалось улучшить текст с помощью ИИ — вставлен исходный вариант.",
+                    NotificationSeverity.Warning));
+            }
+
+            if (sessionCts.IsCancellationRequested)
+            {
+                ResetSession();
+                SetState(VoiceInputState.Idle, null);
+                return;
+            }
+        }
+
         SetState(VoiceInputState.Injecting, language);
 
         try
@@ -521,6 +590,11 @@ public sealed class VoiceInputController : IVoiceInputController
         ResetSession();
         SetState(VoiceInputState.Idle, null);
     }
+
+    private bool ShouldPostProcess(AppSettings settings, string formattedText) =>
+        settings.UseTextPostProcessing
+        && TextCorrectionGuard.CountWords(formattedText) >= 4
+        && _speechRecognizer.RuntimeDescription.StartsWith("GPU", StringComparison.Ordinal);
 
     private async Task HandleCancelAsync()
     {

@@ -25,14 +25,14 @@ PuntoVoice.Core            (net8.0, без внешних зависимосте
       ▲
 PuntoVoice.Application     (net8.0 → Core)
       ▲
-PuntoVoice.Infrastructure  (net8.0-windows → Core, Application; NAudio, Whisper.net)
+PuntoVoice.Infrastructure  (net8.0-windows → Core, Application; NAudio, Whisper.net, LLamaSharp)
       ▲
 PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infrastructure)
 ```
 
 - **Core** не знает ни о Win32, ни о WinForms, ни о Whisper. Только доменные типы и инварианты.
 - **Application** содержит сценарий использования и абстракции (порты). Не ссылается на инфраструктуру.
-- **Infrastructure** реализует порты конкретными адаптерами Windows/NAudio/Whisper.net.
+- **Infrastructure** реализует порты конкретными адаптерами Windows/NAudio/Whisper.net/LLamaSharp.
 - **App** — composition root: собирает граф объектов вручную (`AppComposition`), управляет UI и жизненным циклом. Сторонний DI-контейнер не используется: граф маленький и явный, зато нет рефлексии и магии.
 
 Правило: зависимости направлены только внутрь. Application никогда не импортирует `PuntoVoice.Infrastructure` или `System.Windows.Forms`.
@@ -44,7 +44,7 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 | Тип | Назначение |
 |---|---|
 | `InputLanguage`, `InputLanguageExtensions` | Язык ввода (`Russian`/`English`), маппинг в коды Whisper (`ru`/`en`), определение по `LANGID`. |
-| `VoiceInputState` | Состояния конвейера: `Idle`, `Recording`, `Recognizing`, `Injecting`. |
+| `VoiceInputState` | Состояния конвейера: `Idle`, `Recording`, `Recognizing`, `Polishing`, `Injecting`. |
 | `AudioClip`, `AudioMath` | Неизменяемый PCM-буфер 16 кГц + RMS/peak. |
 | `Transcript` | Результат распознавания. |
 | `AppSettings`, `InjectionMode` | Настройки и их нормализация (`Normalize()`), безопасные границы значений. |
@@ -58,8 +58,9 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 |---|---|
 | `VoiceInputController` | Оркестратор: очередь команд, state machine, сессии, отмена, инициализация/переинициализация распознавателя, сохранение настроек. |
 | `PushToTalkGesture` | Чистая логика жеста «удерживать `Shift+Space`» (без Win32): что подавить, когда старт/стоп, авто-повтор, `Space` до `Shift`. |
-| `TranscriptFormatter` | Постобработка текста Whisper. |
-| `Abstractions/*` | Порты: `IAudioRecorder`, `ISpeechRecognizer`, `ITextInjector`, `ISettingsStore`, `IUserNotifier`, `IAppLogger`, `IAudioDeviceCatalog`, `IStartupManager`, `IKeyboardLayoutProvider`, `IHotkeySource`, `IVoiceInputController`. |
+| `TranscriptFormatter` | Нормализация текста Whisper. |
+| `TextCorrectionGuard` | Guardrails ответа LLM: язык/алфавит, длина, числа, ссылки, разметка, пояснения, сходство с исходником; при отказе возвращается исходный текст. |
+| `Abstractions/*` | Порты: `IAudioRecorder`, `ISpeechRecognizer`, `ITextInjector`, `ITextPostProcessor`, `ISettingsStore`, `IUserNotifier`, `IAppLogger`, `IAudioDeviceCatalog`, `IStartupManager`, `IKeyboardLayoutProvider`, `IHotkeySource`, `IVoiceInputController`. |
 
 ### Infrastructure
 
@@ -71,6 +72,8 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 | `WaveInAudioDeviceCatalog` | `IAudioDeviceCatalog` | Список устройств через `WaveIn.DeviceCount` / `GetCapabilities`. |
 | `WhisperSpeechRecognizer` | `ISpeechRecognizer` | `WhisperFactory.FromPath` + `WhisperProcessor` на запрос; `SemaphoreSlim` защищает фабрику и переинициализацию. |
 | `WhisperModelManager` | — | Каталог моделей, атомарное скачивание, проверка размера, прогресс, повторное использование файла. |
+| `LlamaTextPostProcessor` | `ITextPostProcessor` | Ленивая загрузка GGUF-модели языка через LLamaSharp 0.25 + Vulkan, прогрев, greedy-генерация по ChatML-промпту; в памяти одна модель. |
+| `TextModelManager`, `TextModelCatalog` | — | Каталог RU/EN моделей 1.5B, параллельное скачивание чанками (12 потоков, 8 МБ), `.part` → атомарное переименование, прогресс. |
 | `WindowsTextInjector` | `ITextInjector` | Unicode `SendInput` либо Clipboard+`Ctrl+V` с восстановлением снимка буфера в STA-потоке. |
 | `JsonSettingsStore` | `ISettingsStore` | Атомарная запись через `.tmp` + `File.Move(overwrite)`, терпимость к повреждённому JSON. |
 | `RegistryStartupManager` | `IStartupManager` | `HKCU\...\Run`, значение `PuntoVoice`. |
@@ -83,7 +86,7 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 |---|---|
 | `Program` | STA, `ApplicationConfiguration.Initialize`, single-instance, запуск message loop, аварийный MessageBox. |
 | `SingleInstanceGuard` | Именованные `Mutex` + `EventWaitHandle`: второй экземпляр сигналит первому показать настройки и выходит. Обрабатывает abandoned mutex. |
-| `AppComposition` | Composition root и владелец ресурсов (логгер, модель-менеджер, контроллер). |
+| `AppComposition` | Composition root и владелец ресурсов (логгер, модель-менеджеры, LLM-постпроцессор, контроллер). |
 | `TrayApplicationContext` | Иконка/меню трея, маршалинг событий в UI-поток, уведомления, настройки, перезагрузка модели, выход. |
 | `StatusOverlayForm` | Экранный индикатор (topmost, no-activate, DPI-aware, кастомная отрисовка). |
 | `SettingsForm` | Модальный диалог настроек с ручным DPI-масштабированием. |
@@ -94,17 +97,22 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 
 ```text
                  Press(lang) [ready, idle]
-        ┌──────────────────────────────────────────┐
-        │                                          ▼
-   ┌─────────┐   Release    ┌───────────┐  успех  ┌────────────┐  успех  ┌───────────┐
-   │  Idle   │─────────────►│ Recording │────────►│ Recognizing│────────►│ Injecting │
-   └─────────┘   Cancel     └───────────┘         └────────────┘         └───────────┘
-        ▲                        │                      │                       │
-        │                        │ слишком коротко /    │ ошибка / отмена       │ ошибка
-        │                        │ тишина / ошибка      ▼                       ▼
-        └────────────────────────┴──────────────────────┴───────────────────────┘
+        ┌──────────────────────────────────────────────────────────────────────────────┐
+        │                                                                              ▼
+   ┌─────────┐   Release    ┌───────────┐  успех  ┌─────────────┐  [ИИ включён]  ┌──────────┐
+   │  Idle   │─────────────►│ Recording │────────►│ Recognizing │───────────────►│ Polishing│
+   └─────────┘   Cancel     └───────────┘         └─────────────┘                └──────────┘
+        ▲                        │                      │                               │
+        │                        │ слишком коротко /    │ ошибка / отмена / отказ ИИ    │ успех /
+        │                        │ тишина / ошибка      ▼                               ▼ ошибка ИИ
+        │                        │                 ┌───────────┐                  ┌───────────┐
+        │                        │                 │ Injecting │◄─────────────────│ Injecting │
+        │                        │                 └───────────┘                  └───────────┘
+        └────────────────────────┴───────────────────────┴──────────────────────────────┘
                                    SetState(Idle) + Notify
 ```
+
+`Polishing` — опциональный шаг: выполняется при `UseTextPostProcessing`, распознавании через GPU (Vulkan) и тексте от 4 слов. При отказе guardrails, ошибке или таймауте инференса (8 с) вставляется исходный текст Whisper; `Polishing` не задерживает и не блокирует остальной конвейер.
 
 - Все команды (`Press`, `Release`, `Cancel`, `CancelRecording`) идут через неограниченный `Channel<Command>` с единственным читателем. Это гарантирует порядок: `Press` всегда обрабатывается до парного `Release`, даже если `StartAsync` микрофона ещё не завершился.
 - `CancelRecordingAsync` — отдельная команда для короткого тапа `Shift+Space`: она останавливает и отбрасывает **только активную запись** (`State == Recording`) и ничего не делает, если в этот момент идёт распознавание/вставка предыдущей сессии. В отличие от `CancelAsync`, она не отменяет чужую сессию и не требует немедленной отмены токена.
