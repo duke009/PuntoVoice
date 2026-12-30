@@ -9,7 +9,6 @@ public sealed class AppSettingsTests
     {
         var normalized = new AppSettings().Normalize();
 
-        Assert.Equal("base", normalized.ModelId);
         Assert.Equal(InjectionMode.UnicodeTyping, normalized.InjectionMode);
         Assert.True(normalized.AppendTrailingSpace);
         Assert.True(normalized.ShowOverlay);
@@ -28,7 +27,6 @@ public sealed class AppSettingsTests
     {
         var dirty = new AppSettings
         {
-            ModelId = "  SMALL ",
             InjectionMode = (InjectionMode)99,
             InputDeviceNumber = -10,
             MinRecordingDurationMs = 50,
@@ -38,7 +36,6 @@ public sealed class AppSettingsTests
 
         AppSettings normalized = dirty.Normalize();
 
-        Assert.Equal("small", normalized.ModelId);
         Assert.Equal(InjectionMode.UnicodeTyping, normalized.InjectionMode);
         Assert.Equal(-1, normalized.InputDeviceNumber);
         Assert.Equal(100, normalized.MinRecordingDurationMs);
@@ -64,12 +61,6 @@ public sealed class AppSettingsTests
     public void Normalize_ClampsSilenceThreshold(double input, double expected)
     {
         Assert.Equal(expected, new AppSettings { SilenceRmsThreshold = input }.Normalize().SilenceRmsThreshold, precision: 8);
-    }
-
-    [Fact]
-    public void Normalize_ReplacesBlankModelWithDefault()
-    {
-        Assert.Equal("base", new AppSettings { ModelId = "   " }.Normalize().ModelId);
     }
 
     [Theory]

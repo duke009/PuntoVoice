@@ -27,9 +27,9 @@ internal sealed class AppComposition : IDisposable
         Logger.Info($"PuntoVoice запускается. Каталог данных: {Paths.BaseDirectory}");
 
         SettingsStore = new JsonSettingsStore(Paths.SettingsFile, Logger);
-        ModelCatalog = new WhisperModelCatalog();
-        ModelManager = new WhisperModelManager(Paths.ModelsDirectory, ModelCatalog, Logger);
-        Recognizer = new WhisperSpeechRecognizer(ModelManager, Logger);
+        ModelCatalog = new TinyAsrModelCatalog();
+        ModelManager = new TinyAsrModelManager(Paths.ModelsDirectory, ModelCatalog, Logger);
+        Recognizer = new TinyAsrSpeechRecognizer(ModelCatalog, ModelManager, Logger);
         Recorder = new WaveInAudioRecorder(Logger);
         TextInjector = new WindowsTextInjector(Logger);
         TextModelCatalog = new TextModelCatalog();
@@ -59,11 +59,11 @@ internal sealed class AppComposition : IDisposable
 
     public ISettingsStore SettingsStore { get; }
 
-    public WhisperModelCatalog ModelCatalog { get; }
+    public TinyAsrModelCatalog ModelCatalog { get; }
 
-    public WhisperModelManager ModelManager { get; }
+    public TinyAsrModelManager ModelManager { get; }
 
-    public WhisperSpeechRecognizer Recognizer { get; }
+    public TinyAsrSpeechRecognizer Recognizer { get; }
 
     public WaveInAudioRecorder Recorder { get; }
 

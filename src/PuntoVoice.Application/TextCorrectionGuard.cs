@@ -9,7 +9,7 @@ public sealed record CorrectionDecision(bool Accepted, string Text, string Reaso
 
 /// <summary>
 /// Проверяет ответ языковой модели перед вставкой: не даёт заменить текст пояснением,
-/// стихом, переводом или ответом на вопрос. При отклонении используется исходный текст Whisper.
+/// стихом, переводом или ответом на вопрос. При отклонении используется исходный текст распознавания.
 /// </summary>
 public static class TextCorrectionGuard
 {

@@ -78,6 +78,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _services.Notifier.SetHandler(OnNotificationFromAnyThread);
         _services.Controller.StateChanged += OnControllerStateChanged;
         _services.Controller.ProgressChanged += OnControllerProgressChanged;
+        _services.Controller.PreviewChanged += OnControllerPreviewChanged;
         _services.Recorder.LevelChanged += OnRecorderLevelChanged;
         _services.HotkeySource.Pressed += OnHotkeyPressed;
         _services.HotkeySource.Released += OnHotkeyReleased;
@@ -240,7 +241,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
 
         IReadOnlyList<AudioDeviceInfo> devices = _services.DeviceCatalog.GetInputDevices();
-        var form = new SettingsForm(current, devices, _services.ModelCatalog.All);
+        var form = new SettingsForm(current, devices);
         _settingsForm = form;
 
         try
@@ -275,20 +276,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 newSettings = newSettings with { LaunchAtStartup = _services.StartupManager.IsEnabled };
-            }
-
-            bool modelChanged = !string.Equals(
-                _services.Controller.CurrentSettings.ModelId,
-                newSettings.ModelId,
-                StringComparison.OrdinalIgnoreCase);
-
-            if (modelChanged)
-            {
-                _modelInitializationInProgress = true;
-                _settingsItem.Enabled = false;
-                _reloadModelItem.Enabled = false;
-                UpdateTrayStatus("PuntoVoice: загрузка модели…");
-                _statusItem.Text = "Загрузка модели…";
             }
 
             await _services.Controller.UpdateSettingsAsync(newSettings).ConfigureAwait(false);
@@ -461,6 +448,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         PostToUi(() => HandleProgressOnUi(progress));
     }
 
+    private void OnControllerPreviewChanged(object? sender, SpeechPreviewEventArgs e)
+    {
+        string text = e.Text;
+        PostToUi(() =>
+        {
+            if (_lastState == VoiceInputState.Recording)
+            {
+                _overlay.UpdatePreview(text);
+            }
+        });
+    }
+
     private void HandleProgressOnUi(ModelProgress progress)
     {
         bool isTextModel = progress.ModelId.StartsWith("text-", StringComparison.OrdinalIgnoreCase);
@@ -613,6 +612,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _services.Controller.StateChanged -= OnControllerStateChanged;
         _services.Controller.ProgressChanged -= OnControllerProgressChanged;
+        _services.Controller.PreviewChanged -= OnControllerPreviewChanged;
         _services.Recorder.LevelChanged -= OnRecorderLevelChanged;
         _services.HotkeySource.Pressed -= OnHotkeyPressed;
         _services.HotkeySource.Released -= OnHotkeyReleased;
@@ -756,9 +756,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private string ResolveModelDisplayName(string modelId)
     {
-        if (_services.ModelCatalog.TryGet(modelId, out WhisperModelDescriptor descriptor))
+        if (string.Equals(modelId, TinyAsrModelCatalog.DefaultModelId, StringComparison.OrdinalIgnoreCase))
         {
-            return char.ToUpperInvariant(descriptor.Id[0]) + descriptor.Id[1..];
+            return "TinyASR (RU/EN)";
         }
 
         foreach (TextModelDescriptor textModel in _services.TextModelCatalog.All)

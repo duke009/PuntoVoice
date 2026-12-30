@@ -125,8 +125,8 @@ jobs:
             ## PuntoVoice ${{ steps.version.outputs.version }}
 
             Офлайн голосовой ввод для Windows по удержанию `Shift+Space`.
-            GPU-ускорение через Vulkan для NVIDIA/AMD/Intel с автоматическим откатом на CPU.
-            Опциональное локальное ИИ-улучшение текста (LLM 1.5B) для русского и английского.
+            Распознавание TinyASR (RU/EN) локально на CPU + живой предпросмотр текста во время речи.
+            Локальное ИИ-улучшение текста (LLM 1.5B, GPU/Vulkan) для русского и английского.
 
             ### Скачать
 
@@ -134,8 +134,9 @@ jobs:
             - **`PuntoVoice-${{ steps.version.outputs.version }}-win-x64-framework-dependent.zip`** — компактный вариант, требует установленный .NET 8 Desktop Runtime.
             - **`SHA256SUMS.txt`** — контрольные суммы SHA-256 для архивов.
 
-            При первом запуске модель распознавания `base` (≈141 МБ) скачается автоматически.
-            Для полностью офлайн-старта положите `ggml-base.bin` в `%LOCALAPPDATA%\PuntoVoice\models`.
+            При первом запуске модель распознавания TinyASR (≈38 МБ) скачается автоматически.
+            Для полностью офлайн-старта положите файлы `en-ru-uk.tzf`, `silero_vad.onnx` и `tinypar.tpar`
+            в `%LOCALAPPDATA%\PuntoVoice\models\tinyasr`.
 
             ИИ-улучшение текста включено по умолчанию и работает на GPU/Vulkan. Модели для RU (≈940 МБ)
             и EN (≈1,07 ГБ) скачиваются лениво при первом использовании языка в `%LOCALAPPDATA%\PuntoVoice\text-models`.

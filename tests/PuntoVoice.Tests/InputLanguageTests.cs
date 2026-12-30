@@ -18,10 +18,10 @@ public sealed class InputLanguageTests
     }
 
     [Fact]
-    public void Metadata_MapsToWhisperCodesAndLabels()
+    public void Metadata_MapsToRecognitionCodesAndLabels()
     {
-        Assert.Equal("ru", InputLanguage.Russian.ToWhisperCode());
-        Assert.Equal("en", InputLanguage.English.ToWhisperCode());
+        Assert.Equal("ru", InputLanguage.Russian.ToRecognitionCode());
+        Assert.Equal("en", InputLanguage.English.ToRecognitionCode());
         Assert.Equal("RU", InputLanguage.Russian.ToShortLabel());
         Assert.Equal("EN", InputLanguage.English.ToShortLabel());
         Assert.Equal("Русский", InputLanguage.Russian.ToDisplayName());

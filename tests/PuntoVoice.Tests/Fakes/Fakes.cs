@@ -14,6 +14,8 @@ internal sealed class FakeAudioRecorder : IAudioRecorder
 
     public event EventHandler<float>? LevelChanged;
 
+    public event EventHandler<AudioDataEventArgs>? AudioDataAvailable;
+
     public AudioClip ClipToReturn { get; set; } = TestAudio.CreateTone(1_000, 0.2f);
 
     public Exception? StartException { get; set; }
@@ -56,6 +58,8 @@ internal sealed class FakeAudioRecorder : IAudioRecorder
     }
 
     public void RaiseLevel(float level) => LevelChanged?.Invoke(this, level);
+
+    public void RaiseAudio(float[] samples) => AudioDataAvailable?.Invoke(this, new AudioDataEventArgs(samples));
 }
 
 internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
@@ -70,17 +74,21 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
         set => Volatile.Write(ref _ready, value ? 1 : 0);
     }
 
-    public string RuntimeDescription { get; set; } = "CPU";
+    public string RuntimeDescription { get; set; } = "TinyASR (CPU)";
 
     public int InitializeCalls => Volatile.Read(ref _initializeCalls);
 
     public int RecognizeCalls => Volatile.Read(ref _recognizeCalls);
 
-    public string? LastModelId { get; private set; }
+    public int StartStreamingCalls => Volatile.Read(ref _startStreamingCalls);
+
+    private int _startStreamingCalls;
 
     public int LastThreadCount { get; private set; }
 
-    public bool? LastUseGpu { get; private set; }
+    public Func<InputLanguage, IStreamingSpeechSession?>? StreamingSessionFactory { get; set; }
+
+    public InputLanguage? LastStreamingLanguage { get; private set; }
 
     public InputLanguage? LastLanguage { get; private set; }
 
@@ -101,17 +109,13 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
     public bool Disposed { get; private set; }
 
     public Task InitializeAsync(
-        string modelId,
         int threadCount,
-        bool useGpu,
         IProgress<ModelProgress>? progress,
         CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _initializeCalls);
-        LastModelId = modelId;
         LastThreadCount = threadCount;
-        LastUseGpu = useGpu;
-        progress?.Report(new ModelProgress(modelId, ModelProgressStage.Downloading, 50, 100));
+        progress?.Report(new ModelProgress("tinyasr", ModelProgressStage.Downloading, 50, 100));
 
         if (InitializeException is not null)
         {
@@ -120,8 +124,18 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
         }
 
         IsReady = true;
-        progress?.Report(new ModelProgress(modelId, ModelProgressStage.Loading, 100, 100));
+        progress?.Report(new ModelProgress("tinyasr", ModelProgressStage.Loading, 100, 100));
         return Task.CompletedTask;
+    }
+
+    public Task<IStreamingSpeechSession?> StartStreamingAsync(
+        InputLanguage language,
+        CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _startStreamingCalls);
+        LastStreamingLanguage = language;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(StreamingSessionFactory?.Invoke(language));
     }
 
     public async Task<Transcript> RecognizeAsync(
@@ -161,6 +175,68 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
     }
 }
 
+internal sealed class FakeStreamingSpeechSession : IStreamingSpeechSession
+{
+    private int _pushCalls;
+    private int _finishCalls;
+
+    public FakeStreamingSpeechSession(InputLanguage language)
+    {
+        Language = language;
+        FinishResult = new Transcript(string.Empty, language);
+    }
+
+    public InputLanguage Language { get; }
+
+    public event EventHandler<SpeechPreviewEventArgs>? PreviewChanged;
+
+    public int PushCalls => Volatile.Read(ref _pushCalls);
+
+    public int FinishCalls => Volatile.Read(ref _finishCalls);
+
+    public ConcurrentQueue<float[]> Pushes { get; } = new();
+
+    public Transcript FinishResult { get; set; }
+
+    public Exception? FinishException { get; set; }
+
+    public TaskCompletionSource? FinishGate { get; set; }
+
+    public bool Disposed { get; private set; }
+
+    public void Push(float[] samples)
+    {
+        Interlocked.Increment(ref _pushCalls);
+        Pushes.Enqueue(samples);
+    }
+
+    public async Task<Transcript> FinishAsync(CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _finishCalls);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (FinishGate is not null)
+        {
+            await FinishGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (FinishException is not null)
+        {
+            throw FinishException;
+        }
+
+        return FinishResult;
+    }
+
+    public void RaisePreview(string text) =>
+        PreviewChanged?.Invoke(this, new SpeechPreviewEventArgs(text));
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        return ValueTask.CompletedTask;
+    }
+}
+
 internal sealed class FakeTextInjector : ITextInjector
 {
     private int _calls;
@@ -190,6 +266,8 @@ internal sealed class FakeTextPostProcessor : ITextPostProcessor
 {
     private int _ensureCalls;
     private int _correctCalls;
+
+    public bool IsAvailable { get; set; } = true;
 
     public int EnsureCalls => Volatile.Read(ref _ensureCalls);
 
@@ -318,7 +396,7 @@ internal sealed class FakeLogger : IAppLogger
 
 internal static class TestAudio
 {
-    public static AudioClip CreateTone(int milliseconds, float amplitude = 0.2f, int sampleRate = AudioClip.WhisperSampleRate)
+    public static AudioClip CreateTone(int milliseconds, float amplitude = 0.2f, int sampleRate = AudioClip.DefaultSampleRate)
     {
         int sampleCount = (int)(sampleRate * (milliseconds / 1000d));
         var samples = new float[sampleCount];
@@ -326,7 +404,7 @@ internal static class TestAudio
         return new AudioClip(samples, sampleRate);
     }
 
-    public static AudioClip CreateSilence(int milliseconds, int sampleRate = AudioClip.WhisperSampleRate)
+    public static AudioClip CreateSilence(int milliseconds, int sampleRate = AudioClip.DefaultSampleRate)
     {
         int sampleCount = (int)(sampleRate * (milliseconds / 1000d));
         return new AudioClip(new float[sampleCount], sampleRate);

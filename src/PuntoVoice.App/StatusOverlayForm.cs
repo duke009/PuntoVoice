@@ -27,12 +27,14 @@ internal sealed class StatusOverlayForm : Form
     private readonly System.Windows.Forms.Timer _hideTimer;
     private readonly Font _titleFont = new("Segoe UI", 10.5f, FontStyle.Bold, GraphicsUnit.Point);
     private readonly Font _subtitleFont = new("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
+    private readonly Font _previewFont = new("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
     private readonly Font _badgeFont = new("Segoe UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
     private readonly Font _symbolFont = new("Segoe UI", 12.5f, FontStyle.Bold, GraphicsUnit.Point);
 
     private OverlayVisualState _visualState = OverlayVisualState.Hidden;
     private string _title = string.Empty;
     private string _subtitle = string.Empty;
+    private string _previewText = string.Empty;
     private string _badge = string.Empty;
     private InputLanguage? _badgeLanguage;
     private Color _accent = Color.FromArgb(122, 92, 255);
@@ -87,6 +89,7 @@ internal sealed class StatusOverlayForm : Form
 
     public void ShowRecording(InputLanguage language)
     {
+        ResetPreview();
         _visualState = OverlayVisualState.Recording;
         _title = "Слушаю…";
         _subtitle = "Отпустите Shift+Space — текст появится в поле";
@@ -101,11 +104,12 @@ internal sealed class StatusOverlayForm : Form
 
     public void ShowBusy(string title, InputLanguage? language = null, string? subtitle = null)
     {
+        ResetPreview();
         _visualState = OverlayVisualState.Busy;
         _title = title;
         _subtitle = subtitle ?? (language is null
-            ? "Офлайн-распознавание Whisper"
-            : $"Whisper офлайн • {language.Value.ToDisplayName()}");
+            ? "Офлайн-распознавание TinyASR"
+            : $"TinyASR офлайн • {language.Value.ToDisplayName()}");
         _badge = language?.ToShortLabel() ?? string.Empty;
         _badgeLanguage = language;
         _accent = Color.FromArgb(122, 140, 255);
@@ -115,6 +119,7 @@ internal sealed class StatusOverlayForm : Form
 
     public void ShowLoading(string title, string subtitle, double? fraction)
     {
+        ResetPreview();
         _visualState = OverlayVisualState.Loading;
         _title = title;
         _subtitle = subtitle;
@@ -131,6 +136,7 @@ internal sealed class StatusOverlayForm : Form
         NotificationSeverity severity,
         int durationMs = 2200)
     {
+        ResetPreview();
         _visualState = severity switch
         {
             NotificationSeverity.Success => OverlayVisualState.Done,
@@ -160,10 +166,37 @@ internal sealed class StatusOverlayForm : Form
         _targetLevel = Math.Clamp(level, 0f, 1f);
     }
 
+    public void UpdatePreview(string text)
+    {
+        if (_visualState != OverlayVisualState.Recording)
+        {
+            return;
+        }
+
+        string preview = NormalizePreview(text);
+        if (string.Equals(preview, _previewText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _previewText = preview;
+        if (IsHandleCreated)
+        {
+            ApplyMetrics();
+            if (Visible)
+            {
+                PositionOnScreen();
+            }
+        }
+
+        Invalidate();
+    }
+
     public void HideOverlay()
     {
         _hideTimer.Stop();
         _animationTimer.Stop();
+        ResetPreview();
         _visualState = OverlayVisualState.Hidden;
         _targetLevel = 0f;
         _displayLevel = 0f;
@@ -233,6 +266,7 @@ internal sealed class StatusOverlayForm : Form
             _hideTimer.Dispose();
             _titleFont.Dispose();
             _subtitleFont.Dispose();
+            _previewFont.Dispose();
             _badgeFont.Dispose();
             _symbolFont.Dispose();
             Region = null;
@@ -245,8 +279,9 @@ internal sealed class StatusOverlayForm : Form
 
     private void ApplyMetrics()
     {
-        int width = S(470f);
-        int height = S(78f);
+        bool hasPreview = _previewText.Length > 0;
+        int width = S(hasPreview ? 620f : 470f);
+        int height = S(hasPreview ? 116f : 78f);
         ClientSize = new Size(width, height);
 
         using GraphicsPath path = CreateRoundedRectangle(
@@ -256,6 +291,44 @@ internal sealed class StatusOverlayForm : Form
         _roundedRegion = new Region(path);
         Region = _roundedRegion;
         oldRegion?.Dispose();
+    }
+
+    private void ResetPreview()
+    {
+        if (_previewText.Length == 0)
+        {
+            return;
+        }
+
+        _previewText = string.Empty;
+        if (IsHandleCreated)
+        {
+            ApplyMetrics();
+        }
+    }
+
+    private static string NormalizePreview(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        string collapsed = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        const int maxLength = 70;
+        if (collapsed.Length <= maxLength)
+        {
+            return collapsed;
+        }
+
+        int cut = collapsed.Length - maxLength;
+        int nextSpace = collapsed.IndexOf(' ', cut);
+        if (nextSpace > 0 && nextSpace < collapsed.Length - 8)
+        {
+            cut = nextSpace + 1;
+        }
+
+        return "…" + collapsed[cut..];
     }
 
     private void ShowPersistent()
@@ -525,14 +598,18 @@ internal sealed class StatusOverlayForm : Form
         float textRight = Width - rightPadding - (badgeText.Length > 0 ? badgeWidth + S(12f) : 0f);
         float textWidth = Math.Max(S(60f), textRight - textLeft);
 
+        bool hasPreview = _previewText.Length > 0;
         float titleHeight = _titleFont.GetHeight(graphics);
         float subtitleHeight = _subtitleFont.GetHeight(graphics);
+        float previewHeight = hasPreview ? _previewFont.GetHeight(graphics) : 0f;
         float lineGap = S(2f);
-        float totalHeight = titleHeight + lineGap + subtitleHeight;
+        float previewGap = hasPreview ? S(5f) : 0f;
+        float totalHeight = titleHeight + lineGap + subtitleHeight + previewGap + previewHeight;
         float top = (Height - totalHeight) / 2f - (hasProgress ? S(3f) : 0f);
 
         using var titleBrush = new SolidBrush(Color.FromArgb(245, 255, 255, 255));
         using var subtitleBrush = new SolidBrush(Color.FromArgb(190, 255, 255, 255));
+        using var previewBrush = new SolidBrush(Color.FromArgb(240, 255, 255, 255));
         using var textFormat = new StringFormat(StringFormatFlags.NoWrap)
         {
             Trimming = StringTrimming.EllipsisCharacter,
@@ -547,12 +624,23 @@ internal sealed class StatusOverlayForm : Form
             new RectangleF(textLeft, top, textWidth, titleHeight + S(2f)),
             textFormat);
 
+        float subtitleTop = top + titleHeight + lineGap;
         graphics.DrawString(
             _subtitle,
             _subtitleFont,
             subtitleBrush,
-            new RectangleF(textLeft, top + titleHeight + lineGap, textWidth, subtitleHeight + S(2f)),
+            new RectangleF(textLeft, subtitleTop, textWidth, subtitleHeight + S(2f)),
             textFormat);
+
+        if (hasPreview)
+        {
+            graphics.DrawString(
+                _previewText,
+                _previewFont,
+                previewBrush,
+                new RectangleF(textLeft, subtitleTop + subtitleHeight + previewGap, textWidth, previewHeight + S(2f)),
+                textFormat);
+        }
 
         if (badgeText.Length > 0)
         {

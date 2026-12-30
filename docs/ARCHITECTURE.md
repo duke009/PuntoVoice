@@ -1,305 +1,118 @@
-# Архитектура PuntoVoice
+# PuntoVoice — архитектура
 
-Документ описывает внутреннее устройство приложения, правила зависимостей, модель потоков и точек расширения. Цель — чтобы код можно было поддерживать и развивать без раскопок «почему так».
+## 1. Обзор
 
-## 1. Цели и ограничения
-
-**Цели**
-
-- Надёжный голосовой ввод по удержанию `Shift+Space` в любое окно Windows.
-- Полностью локальное распознавание речи (без сети во время работы).
-- Язык распознавания = текущая раскладка активного окна (`RU` / `EN`).
-- Предсказуемое поведение при ошибках: приложение не зависает, не блокирует ввод, возвращается в `Idle`.
-- Возможность заменить движок распознавания или способ вставки без переписывания UI и оркестрации.
-
-**Не-цели**
-
-- Потоковый (live) ввод текста по мере речи — используется пакетная обработка после отпускания хоткея.
-- Поддержка языков, кроме русской и английской раскладок (для остальных — запасной вариант).
-- Работа в качестве службы Windows / на экране входа в систему.
-
-## 2. Слои и правило зависимостей
+PuntoVoice — резидентное WinForms-приложение для Windows 10/11 x64. Оно слушает глобальный хоткей `Shift+Space`, записывает микрофон, распознаёт речь офлайн через TinyASR, при необходимости улучшает текст локальной LLM (LLamaSharp + Vulkan) и вставляет результат в активное окно.
 
 ```text
 PuntoVoice.Core            (net8.0, без внешних зависимостей)
       ▲
 PuntoVoice.Application     (net8.0 → Core)
       ▲
-PuntoVoice.Infrastructure  (net8.0-windows → Core, Application; NAudio, Whisper.net, LLamaSharp)
+PuntoVoice.Infrastructure  (net8.0-windows → Core, Application; NAudio, LLamaSharp, tinyasr.dll)
       ▲
 PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infrastructure)
 ```
 
-- **Core** не знает ни о Win32, ни о WinForms, ни о Whisper. Только доменные типы и инварианты.
-- **Application** содержит сценарий использования и абстракции (порты). Не ссылается на инфраструктуру.
-- **Infrastructure** реализует порты конкретными адаптерами Windows/NAudio/Whisper.net/LLamaSharp.
-- **App** — composition root: собирает граф объектов вручную (`AppComposition`), управляет UI и жизненным циклом. Сторонний DI-контейнер не используется: граф маленький и явный, зато нет рефлексии и магии.
+- **Core** — доменные модели и инварианты, без Win32/WinForms/нативных библиотек.
+- **Application** — сценарий использования, state machine, guardrails, порты.
+- **Infrastructure** — адаптеры: TinyASR (P/Invoke), LLM (LLamaSharp), аудио (NAudio), вставка текста, настройки, логи, хук.
+- **App** — composition root, трей, оверлей, настройки.
 
-Правило: зависимости направлены только внутрь. Application никогда не импортирует `PuntoVoice.Infrastructure` или `System.Windows.Forms`.
-
-## 3. Компоненты
+## 2. Компоненты
 
 ### Core
 
 | Тип | Назначение |
 |---|---|
-| `InputLanguage`, `InputLanguageExtensions` | Язык ввода (`Russian`/`English`), маппинг в коды Whisper (`ru`/`en`), определение по `LANGID`. |
-| `VoiceInputState` | Состояния конвейера: `Idle`, `Recording`, `Recognizing`, `Polishing`, `Injecting`. |
-| `AudioClip`, `AudioMath` | Неизменяемый PCM-буфер 16 кГц + RMS/peak. |
-| `Transcript` | Результат распознавания. |
-| `AppSettings`, `InjectionMode` | Настройки и их нормализация (`Normalize()`), безопасные границы значений. |
-| `ModelProgress`, `ModelProgressStage` | Прогресс скачивания/загрузки модели. |
-| `UserNotification`, `NotificationSeverity` | Пользовательское уведомление. |
-| `AudioDeviceInfo` | Описание микрофона. |
+| `InputLanguage`, `InputLanguageExtensions` | `Russian`/`English`, код распознавания (`ru`/`en`), определение по `LANGID`. |
+| `VoiceInputState` | `Idle`, `Recording`, `Recognizing`, `Polishing`, `Injecting`. |
+| `AudioClip`, `AudioMath` | PCM 16 кГц моно, RMS/peak. |
+| `AppSettings` | Настройки и `Normalize()`; `UseGpu` — только для LLM, `UseTextPostProcessing` — включение LLM. |
+| `Transcript`, `ModelProgress`, `UserNotification` | Результат распознавания, прогресс модели, уведомления. |
 
 ### Application
 
 | Тип | Назначение |
 |---|---|
-| `VoiceInputController` | Оркестратор: очередь команд, state machine, сессии, отмена, инициализация/переинициализация распознавателя, сохранение настроек. |
-| `PushToTalkGesture` | Чистая логика жеста «удерживать `Shift+Space`» (без Win32): что подавить, когда старт/стоп, авто-повтор, `Space` до `Shift`. |
-| `TranscriptFormatter` | Нормализация текста Whisper. |
-| `TextCorrectionGuard` | Guardrails ответа LLM: язык/алфавит, длина, числа, ссылки, разметка, пояснения, сходство с исходником; при отказе возвращается исходный текст. |
-| `Abstractions/*` | Порты: `IAudioRecorder`, `ISpeechRecognizer`, `ITextInjector`, `ITextPostProcessor`, `ISettingsStore`, `IUserNotifier`, `IAppLogger`, `IAudioDeviceCatalog`, `IStartupManager`, `IKeyboardLayoutProvider`, `IHotkeySource`, `IVoiceInputController`. |
+| `VoiceInputController` | Очередь команд, state machine, сессии, запуск потокового распознавания и preview-событий, LLM-постобработка, fallback. |
+| `IStreamingSpeechSession` | Потоковая сессия: `Push(float[])`, `PreviewChanged`, `FinishAsync`, `DisposeAsync`. |
+| `ISpeechRecognizer` | `InitializeAsync(threads, progress)`, `StartStreamingAsync(language)`, `RecognizeAsync(clip, language)`. |
+| `ITextPostProcessor` | `IsAvailable`, `EnsureReadyAsync`, `CorrectAsync`. |
+| `TextCorrectionGuard` | Guardrails ответа LLM (язык, длина, числа, ссылки, разметка, переводы, пояснения, сходство). |
+| `TranscriptFormatter` | Очистка пробелов, неречевых маркеров, хвостовой пробел. |
+| `IAudioRecorder` | `LevelChanged`, `AudioDataAvailable` (чанки PCM), `StartAsync`/`StopAsync`. |
+| `PushToTalkGesture` | Чистая логика `Shift+Space`: удержание/короткий тап/авто-повтор. |
 
 ### Infrastructure
 
-| Адаптер | Реализует | Детали |
-|---|---|---|
-| `PushToTalkHotkeySource` | `IHotkeySource` | Отдельный поток + `SetWindowsHookEx(WH_KEYBOARD_LL)` + цикл сообщений. Использует `PushToTalkGesture`, измеряет длительность удержания (порог 250 мс) и дублирует короткий `Shift+Space` как обычный пробел. |
-| `KeyboardLayoutService` | `IKeyboardLayoutProvider` | `GetForegroundWindow` → `GetWindowThreadProcessId` → `GetKeyboardLayout` → `LANGID & 0x3FF`. |
-| `WaveInAudioRecorder` | `IAudioRecorder` | NAudio `WaveInEvent`, 16 кГц / моно / 16 бит, буфер в памяти, события уровня, ожидание `RecordingStopped`. |
-| `WaveInAudioDeviceCatalog` | `IAudioDeviceCatalog` | Список устройств через `WaveIn.DeviceCount` / `GetCapabilities`. |
-| `WhisperSpeechRecognizer` | `ISpeechRecognizer` | `WhisperFactory.FromPath` + `WhisperProcessor` на запрос; `SemaphoreSlim` защищает фабрику и переинициализацию. |
-| `WhisperModelManager` | — | Каталог моделей, атомарное скачивание, проверка размера, прогресс, повторное использование файла. |
-| `LlamaTextPostProcessor` | `ITextPostProcessor` | Ленивая загрузка GGUF-модели языка через LLamaSharp 0.25 + Vulkan, прогрев, greedy-генерация по ChatML-промпту; в памяти одна модель. |
-| `TextModelManager`, `TextModelCatalog` | — | Каталог RU/EN моделей 1.5B, параллельное скачивание чанками (12 потоков, 8 МБ), `.part` → атомарное переименование, прогресс. |
-| `WindowsTextInjector` | `ITextInjector` | Unicode `SendInput` либо Clipboard+`Ctrl+V` с восстановлением снимка буфера в STA-потоке. |
-| `JsonSettingsStore` | `ISettingsStore` | Атомарная запись через `.tmp` + `File.Move(overwrite)`, терпимость к повреждённому JSON. |
-| `RegistryStartupManager` | `IStartupManager` | `HKCU\...\Run`, значение `PuntoVoice`. |
-| `RollingFileLogger` | `IAppLogger` | Ротация по 2 МБ, 4 архива, потокобезопасность, никогда не бросает исключения наружу. |
-| `AppPaths` | — | Единые пути в `%LOCALAPPDATA%\PuntoVoice`. |
-
-### App
-
-| Тип | Назначение |
+| Адаптер | Детали |
 |---|---|
-| `Program` | STA, `ApplicationConfiguration.Initialize`, single-instance, запуск message loop, аварийный MessageBox. |
-| `SingleInstanceGuard` | Именованные `Mutex` + `EventWaitHandle`: второй экземпляр сигналит первому показать настройки и выходит. Обрабатывает abandoned mutex. |
-| `AppComposition` | Composition root и владелец ресурсов (логгер, модель-менеджеры, LLM-постпроцессор, контроллер). |
-| `TrayApplicationContext` | Иконка/меню трея, маршалинг событий в UI-поток, уведомления, настройки, перезагрузка модели, выход. |
-| `StatusOverlayForm` | Экранный индикатор (topmost, no-activate, DPI-aware, кастомная отрисовка). |
-| `SettingsForm` | Модальный диалог настроек с ручным DPI-масштабированием. |
-| `ForwardingUserNotifier` | Разрывает циклическую зависимость: контроллер → уведомления → UI-обработчик, назначаемый после создания контекста. |
-| `AppIcons` | Загрузка `Assets\PuntoVoice.ico` с fallback. |
+| `TinyAsrNative` | P/Invoke к `tinyasr.dll` (API v10): загрузка модели, потоки, streaming-сессия, file-сессия, paragraph-модель. |
+| `TinyAsrSpeechRecognizer` | Загружает `en-ru-uk.tzf` + `silero_vad.onnx` + `tinypar.tpar`, выставляет потоки, создаёт streaming-сессии и выполняет финальный file-проход (beam=4). |
+| `TinyAsrStreamingSession` | Каналом принимает аудиочанки, копит блоки по `tinyasr_chunk_ms` (320 мс), вызывает `tinyasr_session_push`, парсит JSON-события (`partial`, `commit`, `replace`, `eou`), поднимает `PreviewChanged`. Все вызовы нативного объекта — в одном worker-потоке. |
+| `TinyAsrModelCatalog` / `TinyAsrModelManager` | Один набор `tinyasr` из трёх `.gz`-файлов; параллельное скачивание (HTTP Range, 8 потоков, повторы) для больших файлов, gzip-распаковка, проверка размеров, кэш. |
+| `LlamaTextPostProcessor` | LLamaSharp 0.25 + Vulkan, модели Vikhr-Qwen-2.5-1.5B (RU) / Qwen2.5-1.5B (EN), ChatML-промпт, greedy, одна модель в памяти. `IsAvailable=false` после ошибки загрузки Vulkan. |
+| `TextModelManager` / `TextModelCatalog` | Параллельное скачивание GGUF из ModelScope. |
+| `WaveInAudioRecorder` | NAudio `WaveInEvent`, 16 кГц/моно/16 бит; на каждый буфер 50 мс отдаёт `LevelChanged` и `AudioDataAvailable`. |
+| `WindowsTextInjector` | Unicode `SendInput` или Clipboard + `Ctrl+V` с восстановлением буфера. |
+| `PushToTalkHotkeySource` | Отдельный поток + `WH_KEYBOARD_LL`, дублирует короткий тап как пробел. |
+| `JsonSettingsStore`, `RollingFileLogger`, `RegistryStartupManager`, `AppPaths` | Настройки, логи, автозапуск, пути. |
 
-## 4. State machine и очередь команд
+## 3. State machine
 
 ```text
-                 Press(lang) [ready, idle]
-        ┌──────────────────────────────────────────────────────────────────────────────┐
-        │                                                                              ▼
-   ┌─────────┐   Release    ┌───────────┐  успех  ┌─────────────┐  [ИИ включён]  ┌──────────┐
-   │  Idle   │─────────────►│ Recording │────────►│ Recognizing │───────────────►│ Polishing│
-   └─────────┘   Cancel     └───────────┘         └─────────────┘                └──────────┘
-        ▲                        │                      │                               │
-        │                        │ слишком коротко /    │ ошибка / отмена / отказ ИИ    │ успех /
-        │                        │ тишина / ошибка      ▼                               ▼ ошибка ИИ
-        │                        │                 ┌───────────┐                  ┌───────────┐
-        │                        │                 │ Injecting │◄─────────────────│ Injecting │
-        │                        │                 └───────────┘                  └───────────┘
-        └────────────────────────┴───────────────────────┴──────────────────────────────┘
-                                   SetState(Idle) + Notify
+Idle ──Press(lang)──► Recording ──Release──► Recognizing ──► [Polishing] ──► Injecting ──► Idle
+                           │                      │                │
+                           │                      │                └─ отказ guardrails/ошибка/таймаут → Injecting
+                           └─ Cancel / короткий тап / ошибка → Idle
 ```
 
-`Polishing` — опциональный шаг: выполняется при `UseTextPostProcessing`, распознавании через GPU (Vulkan) и тексте от 4 слов. При отказе guardrails, ошибке или таймауте инференса (8 с) вставляется исходный текст Whisper; `Polishing` не задерживает и не блокирует остальной конвейер.
+- `Recording`: `StartStreamingAsync` создаёт сессию TinyASR (если удалось), `WaveInAudioRecorder` шлёт `AudioDataAvailable`; контроллер делает `session.Push(samples)`. Сессия обрабатывает чанки и поднимает `PreviewChanged` → `TrayApplicationContext` обновляет `StatusOverlayForm.UpdatePreview`.
+- `Release`: запись останавливается; потоковая сессия закрывается (`DisposeAsync`), чтобы не тратить CPU; состояние меняется на `Recognizing`; вызывается `RecognizeAsync(clip)` — быстрый full-context проход через `tinyasr_file_*`.
+- `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR.
+- `CancelAsync`: отменяет токен сессии (аудио/распознавание/LLM), закрывает потоковую сессию, сбрасывает состояние.
 
-- Все команды (`Press`, `Release`, `Cancel`, `CancelRecording`) идут через неограниченный `Channel<Command>` с единственным читателем. Это гарантирует порядок: `Press` всегда обрабатывается до парного `Release`, даже если `StartAsync` микрофона ещё не завершился.
-- `CancelRecordingAsync` — отдельная команда для короткого тапа `Shift+Space`: она останавливает и отбрасывает **только активную запись** (`State == Recording`) и ничего не делает, если в этот момент идёт распознавание/вставка предыдущей сессии. В отличие от `CancelAsync`, она не отменяет чужую сессию и не требует немедленной отмены токена.
-- `PressAsync` возвращает `Task<bool>` через `TaskCompletionSource`: хоткей-поток не блокируется, но тесты и вызывающий код знают, удалось ли начать запись.
-- Если состояние не `Idle`, новый `Press` отклоняется сразу (до очереди) с информационным уведомлением. Это исключает сценарий «нажал во время распознавания → после распознавания началась запись без зажатой клавиши».
-- На каждую сессию создаётся `CancellationTokenSource`, связанный с `_lifetimeCts`. `CancelAsync` немедленно отменяет токен (прерывает Whisper/вставку) и ставит команду `Cancel` в очередь (останавливает/сбрасывает запись).
-- События `StateChanged` и `ProgressChanged` вызываются из рабочего потока; подписчики обязаны сами маршалить в свой контекст (UI делает это через `SynchronizationContext`).
-- Исключение в обработчике события или уведомлении логируется и не роняет конвейер.
+## 4. Потоковый предпросмотр
 
-### Ошибки и восстановление
+1. `WaveInAudioRecorder.OnDataAvailable` преобразует 16-битный PCM в `float[]` (50 мс = 1600 сэмплов) и вызывает `AudioDataAvailable`.
+2. `VoiceInputController.OnAudioDataAvailable` (поток WaveIn) вызывает `streaming.Push(samples)` — только неблокирующая запись в `Channel<float[]>`.
+3. Worker `TinyAsrStreamingSession` накапливает 5120 сэмплов (320 мс) и вызывает `tinyasr_session_push`; разбирает JSON:
+   - `partial`: `open` + `tail` — заменяют текущий незафиксированный хвост;
+   - `commit`: слова добавляются в зафиксированный список;
+   - `replace`: финальная замена (например, абзацы) — применяется при `finish`;
+   - `eou`: игнорируется (используется VAD/end-of-turn внутри TinyASR).
+4. При изменении текста worker поднимает `PreviewChanged`; контроллер пересылает событие в UI-поток; оверлей показывает хвост текста (до ~70 символов) в расширенном состоянии `Recording`.
+5. На release сессия отменяется; финальный текст берётся из `tinyasr_file_push/finish/next` по всему `AudioClip` (sliding window, beam=4). Это даёт точный результат и задержку ~0,1 с.
 
-| Ситуация | Поведение |
-|---|---|
-| Модель не инициализирована | `Press` → `false`; если идёт загрузка — «ещё загружается», иначе предупреждение «не загружена, перезагрузите модель в трее». |
-| Микрофон не открылся | `SetState(Idle)`, уведомление с текстом ошибки, можно сразу повторить. |
-| Запись короче `MinRecordingDurationMs` | Whisper не вызывается, информационное уведомление. |
-| RMS ниже `SilenceRmsThreshold` | Whisper не вызывается (защита от галлюцинаций), предупреждение. |
-| Whisper вернул пустоту/`[BLANK_AUDIO]`/`(music)` | Текст не вставляется, предупреждение. |
-| Ошибка распознавания | `SetState(Idle)`, уведомление, следующая попытка работает. |
-| Ошибка вставки (UIPI, занятый буфер) | `SetState(Idle)`, уведомление с подсказкой про администратора/режим вставки. |
-| Отмена во время записи | Микрофон останавливается, клип отбрасывается. |
-| Отмена во время распознавания/вставки | Токен отменяет операцию, вставка не происходит. |
-| Ошибка инициализации модели | `IsReady=false`, уведомление, доступны настройки и «Перезагрузить модель». |
+## 5. TinyASR: интеграция
 
-## 5. Модель потоков
+- Модель: `en-ru-uk.tzf` (≈36,5 МБ raw, 31,9 МБ gzip), `silero_vad.onnx` (2,1 МБ), `tinypar.tpar` (0,77 МБ). Скачиваются с Hugging Face (`TelegramMessenger/TinyASR`), сохраняются в `%LOCALAPPDATA%\PuntoVoice\models\tinyasr`.
+- Каталог содержит точные сжатые и распакованные размеры; менеджер проверяет ≥98% размера, качает `.gz` во временный файл, распаковывает в `.part` и переименовывает атомарно.
+- Для файлов ≥4 МБ используется параллельная загрузка Range-чанками по 2 МБ (8 потоков, до 4 попыток на чанк); если сервер не поддерживает Range, происходит откат на обычный поток.
+- Нативная DLL: `native/tinyasr/win-x64/tinyasr.dll` (Rust, C API, Apache-2.0), копируется в вывод и publish. Сборка DLL: исходники `dkaraush/tinyasr`, `crate-type` с `cdylib`, `cargo build --release --features c-api`.
+- Потоки: `tinyasr_set_threads(models, threads)`; по умолчанию `ProcessorCount / 2`, 2–8. Потоковый и файловый проходы используют CPU SIMD; GPU не требуется.
+- Ошибки: `tinyasr_load_file`/`session_new`/`file_new` возвращают NULL и текст ошибки в буфер; `ModelProvisioningException`/`InvalidOperationException` всплывают в контроллер, который показывает уведомление и остаётся в `Idle`.
 
-| Поток | Что делает | Чего не делает |
-|---|---|---|
-| UI-поток (STA) | WinForms message loop, трей, оверлей, настройки, обновление статусов. | Не блокируется на аудио/распознавании/вставке. |
-| Hook-поток | `SetWindowsHookEx`, `GetMessage/DispatchMessage`, `PushToTalkGesture`, определение раскладки, измерение длительности нажатия, вызов `Pressed`/`Released`/`Canceled`, постановка дублирующего пробела в `ThreadPool`. | Не выполняет ввод-вывод и не ждёт контроллер. Обработчик только ставит команду в `Channel`. |
-| Worker контроллера | Читает `Channel`, управляет состоянием, вызывает рекордер/распознаватель/инжектор. | Не трогает UI напрямую. |
-| Поток `WaveInEvent` (NAudio) | Колбэк `DataAvailable`: копирует байты в буфер, считает peak, испускает `LevelChanged`. | Не вызывает распознавание. |
-| STA-поток вставки (только Clipboard-режим) | Снимок буфера → `SetText` → `Ctrl+V` → ожидание 200 мс → восстановление. | Не живёт дольше одной вставки. |
-| Потоки `whisper.cpp` | CPU-инференс с `WithThreads(N)`. | — |
+## 6. LLM-постобработка
 
-Почему хук в отдельном потоке: модальный `ShowDialog` настроек или занятость UI не должны задерживать `LowLevelHooksTimeout` (иначе Windows может снять хук). Поток хука имеет собственный message loop; `Dispose` завершает его через `PostThreadMessage(WM_QUIT)` и `Join(2s)`.
+- `LlamaTextPostProcessor` инициализирует нативный Vulkan-рантайм LLamaSharp, лениво скачивает GGUF для языка и грузит одну модель в память; при смене языка выгружает предыдущую.
+- После загрузки модели выполняется короткий прогрев. `CorrectAsync` собирает ChatML-промпт с `<transcript>…</transcript>` и few-shot примерами, использует greedy-декодирование и возвращает сырой ответ.
+- `TextCorrectionGuard` проверяет ответ; при отклонении/ошибке/таймауте контроллер вставляет исходный текст TinyASR.
+- `IsAvailable` становится `false` после ошибки загрузки Vulkan-модели — дальнейшие диктовки не пытаются снова грузить LLM до перезапуска.
+- Нативные файлы LLamaSharp раскладываются в `runtimes\win-x64\native\vulkan` вручную (Vulkan-пакет + `ggml-cpu.dll` как зависимость `llama.dll`), чтобы публикация с RID не сплющивала их в корень.
 
-## 6. Последовательность успешного ввода
+## 7. Принятые решения
 
-```text
-User        Hook thread           Controller worker              Adapters                       UI thread
- │Shift+Space dn│                        │                          │                              │
- │─────────────►│ gesture: Start, suppress Space                     │                              │
- │              │ GetForegroundLanguage()→ Russian                   │                              │
- │              │ Pressed(Russian) ─────►│ enqueue Press            │                              │
- │              │                        │ State=Recording ────────────────────────────────────────►│ оверлей «Слушаю… RU»
- │              │                        │ StartAsync(device) ─────►│ WaveInEvent.Start            │
- │   говорит    │                        │◄──── DataAvailable ──────│ buffer/LevelChanged ────────►│ анимация уровня
- │Shift+Space up│ gesture: Stop (held ≥250ms), suppress Space       │                              │
- │─────────────►│ Released ─────────────►│ enqueue Release          │                              │
- │              │                        │ StopAsync ──────────────►│ StopRecording → float[]      │
- │              │                        │ проверка длительности/тишины                             │
- │              │                        │ State=Recognizing ──────────────────────────────────────►│ оверлей «Распознаю…»
- │              │                        │ RecognizeAsync(clip, ru) ►│ Whisper.net (CPU)            │
- │              │                        │◄──── Transcript ─────────│                              │
- │              │                        │ TranscriptFormatter      │                              │
- │              │                        │ State=Injecting ────────────────────────────────────────►│ оверлей «Вставляю…»
- │              │                        │ InjectAsync(text, mode) ►│ SendInput / Clipboard        │
- │              │◄───────────────────────│ State=Idle ─────────────────────────────────────────────►│ «Готово» → скрыть
- │ текст в поле │                        │                        │                              │
-```
+- **TinyASR вместо Whisper.** Меньше модель, выше точность на русском, не нужен GPU для распознавания, есть streaming для предпросмотра и быстрый full-context second pass. Whisper.net полностью удалён.
+- **Два прохода.** Streaming — для мгновенного предпросмотра (greedy, обновления каждые 320 мс); file-режим — для финального точного текста (beam=4, скользящее окно).
+- **Распознавание на CPU, LLM на GPU.** TinyASR быстро работает на CPU SIMD и не занимает VRAM; Vulkan-видеокарта остаётся для LLM. На машинах без GPU LLM-шаг пропускается.
+- **Потоковая сессия в одном worker-потоке.** Нативные объекты TinyASR не потокобезопасны; канал отделяет аудиопоток от вызовов `tinyasr_session_push`.
+- **Финализация по записанному аудио.** Потоковая сессия отменяется на release, чтобы не ждать её `finish`; полный клип отправляется в быстрый file-проход.
+- **Fallback на всех этапах.** Сбой потоковой сессии не мешает финальному распознаванию; отказ LLM/guardrails/таймаут оставляет текст TinyASR.
 
-## 7. Хоткей: детали жеста
+## 8. Тестирование
 
-`PushToTalkGesture` — детерминированная машина без Win32:
-
-- `Space down` при зажатом `Shift` и без `Ctrl/Alt/Win` → `Start` + `Suppress`. `Shift` в целевое окно проходит (сам по себе он безвреден).
-- Повторные `Space down` (autorepeat) при активном захвате → `Suppress` без действий.
-- `Space up` при активном захвате → `Stop` + `Suppress`.
-- `Shift up` при активном захвате → `Stop` (сам `Shift up` не подавляется, чтобы целевое окно не «залипло» с зажатым Shift), но `_swallowSpace` остаётся до `Space up`, поэтому хвостовые повторы пробела не печатаются.
-- `Space`, нажатый без `Shift`, проходит как обычно; если `Shift` нажать уже при зажатом `Space`, авто-повтор не запускает запись (`_spaceDown`).
-- `Ctrl/Alt/Win + Shift + Space` (например, `Ctrl+Shift+Space` в IDE) не запускают запись.
-- «Осиротевшие» `Space up` / `Shift up` без захвата проходят как обычно.
-- `Reset()` используется при старте хука.
-
-### Короткое нажатие = пробел
-
-`PushToTalkHotkeySource` замеряет время от `Start` до `Stop`:
-
-- **≥ 250 мс** → `Released`, контроллер останавливает запись и запускает распознавание.
-- **< 250 мс** → `Canceled` + `CancelRecordingAsync` (запись останавливается и отбрасывается) и через `ThreadPool` отправляется один обычный пробел (`SendInput`, `VK_SPACE`).
-  - Пробел помечается служебным `dwExtraInfo = 0x50564F49`; хук пропускает события с этой меткой, поэтому дублирующий пробел не запускает новую запись и не глотается.
-  - `CancelRecordingAsync` обрабатывается в очереди команд после `Press`, но отменяет только `Recording`; если в этот момент распознавалась предыдущая сессия (а `Press` был отклонён), она не страдает.
-
-Почему `Shift+Space`: удобно одной левой рукой (мизинец на Shift, большой палец на Space), не зависит от раскладки, не конфликтует с `Caps Lock` (который может быть занят другим приложением) и не ломает ввод заглавных букв. Главный риск — случайный `Shift+Space` при наборе заглавной буквы с последующим пробелом — закрыт правилом «короткое нажатие = пробел».
-
-## 8. Аудио и распознавание
-
-- Формат фиксирован: **16 000 Гц, моно, 16 бит PCM** — родной вход Whisper. NAudio `WaveInEvent` отдаёт буферы по 50 мс, 4 буфера.
-- После остановки байты конвертируются в `float` делением на 32768; пустой клип → `AudioClip.Empty`.
-- Тишина и минимальная длительность проверяются до Whisper: это одновременно экономит CPU и предотвращает типичные галлюцинации Whisper на тишине.
-- `WhisperSpeechRecognizer`:
-  - `WhisperFactory` создаётся один раз при инициализации и переиспользуется;
-  - `WhisperProcessor` создаётся на запрос (дёшево) с `WithLanguage`, `WithThreads`, `WithNoContext`;
-  - `SemaphoreSlim _gate` сериализует распознавание и переинициализацию (загрузка новой модели не вырвёт фабрику из-под процессора);
-  - старая фабрика освобождается до загрузки новой: два одновременных контекста `whisper.cpp` на одном рантайме могут повреждать память при перезагрузке модели.
-- **GPU (Vulkan).** В сборку входят CPU- и Vulkan-рантаймы Whisper.net. При `UseGpu=true` порядок `RuntimeOptions.RuntimeLibraryOrder = [Vulkan, Cpu]`, при `false` — `[Cpu]`. `RuntimeOptions.LoadedLibrary` показывает, что реально загрузилось: если Vulkan-совместимой видеокарты/драйвера нет, Whisper.net сам откатывается на CPU. После загрузки GPU-модели выполняется прогрев на 0.5 с тишины, чтобы первый реальный запрос не включал холодную инициализацию Vulkan. Переключение `UseGpu` в одном процессе не делается (смешивание режимов приводило к падению нативного рантайма) — настройка применяется после перезапуска приложения.
-- `TranscriptFormatter`:
-  - `\r\n`/`\r` → `\n`, `Trim`, табы → пробелы, схлопывание пробелов, чистка пробелов вокруг переносов, не более двух пустых строк;
-  - отбрасывание целиком неречевых маркеров (`[BLANK_AUDIO]`, `(music)`, `♪`);
-  - опциональный хвостовой пробел.
-
-## 9. Модели
-
-Каталог (`WhisperModelCatalog`) жёстко задаёт `Id`, отображаемое имя, имя файла, URL и ожидаемый размер. Модель `Id` нормализуется в нижний регистр в `AppSettings`.
-
-`WhisperModelManager.EnsureModelAsync`:
-
-1. Если файл существует и его размер ≥ 95% ожидаемого (и ≥ 10 МБ) — используем без сети.
-2. Иначе под `SemaphoreSlim` (защита от параллельных загрузок) скачиваем в `*.part` потоково, буфер 80 КБ, прогресс не чаще раза в 150 мс.
-3. Проверяем, что получено не меньше 95% ожидаемого размера.
-4. `File.Move(part, final, overwrite: true)` — атомарная публикация.
-5. При ошибке/отмене `.part` удаляется; пользователю отдаётся `ModelProvisioningException` с понятным текстом.
-
-## 10. Вставка текста
-
-### Unicode-режим (по умолчанию)
-
-- Каждый UTF-16 code unit отправляется парой `SendInput` (`KEYEVENTF_UNICODE` down/up); суррогатные пары (эмодзи) собираются ОС автоматически.
-- `\n`/`\r`/`\r\n` преобразуются в нажатие `VK_RETURN`.
-- Батчи по 64 INPUT с паузой 1 мс, чтобы не переполнить очередь ввода.
-- Проверка возврата `SendInput`: при 0/частичной отправке — `TextInjectionException` с подсказкой про права администратора (UIPI).
-- Буфер обмена не затрагивается.
-
-### Clipboard-режим
-
-- Выполняется на отдельном STA-потоке (требование WinForms `Clipboard`).
-- Снимок: перебор форматов `IDataObject`, клонирование `string`, `string[]`, `byte[]`, `MemoryStream`, `Bitmap`. Неподдерживаемые форматы пропускаются.
-- Установка текста, `SendInput(Ctrl+V)`, ожидание 200 мс (чтобы целевое приложение успело прочитать буфер), восстановление снимка через `Clipboard.SetDataObject`.
-- Доступ к буферу — с 3 попытками и паузой 40 мс на случай занятости буфера другим приложением.
-- Ограничение: экзотические пользовательские форматы буфера обмена не восстанавливаются; для большинства сценариев (текст, картинки, файлы) восстановление работает.
-
-## 11. UI и DPI
-
-- `StatusOverlayForm` — окно без рамки, `ShowInTaskbar=false`, `TopMost`, расширенные стили `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`; `ShowWithoutActivation=true`. Поэтому показ оверлея не крадёт фокус у поля ввода.
-- Масштабирование оверлея — от `DeviceDpi` (в тесте на 150%: 470×78 логических → 705×117 физических).
-- Отрисовка полностью кастомная (GDI+): градиент, светящийся акцент, полосы уровня, спиннер, галочка, прогресс-бар, бейдж языка/процента.
-- `SettingsForm` использует ручное масштабирование от `GetDpiForSystem()` (`AutoScaleMode=None`), т.к. стандартный WinForms auto-scale в связке с per-monitor DPI давал инвертированный коэффициент на тестовой конфигурации 150%. Все размеры/отступы проходят через `S(...)`.
-- `TrayApplicationContext` — единственное место, где события фоновых потоков превращаются в UI-действия (`PostToUi`). При выходе `_exiting` блокирует новые постановки в очередь.
-
-## 12. Конфигурация и файловая система
-
-```text
-%LOCALAPPDATA%\PuntoVoice\
-├─ settings.json          # атомарная запись .tmp → File.Move
-├─ models\
-│  ├─ ggml-tiny.bin
-│  ├─ ggml-base.bin
-│  └─ ggml-small.bin
-└─ logs\
-   ├─ puntovoice.log
-   └─ puntovoice.1..4.log
-```
-
-`JsonSettingsStore`:
-- `JsonStringEnumConverter`, `PropertyNameCaseInsensitive`, комментарии и висячие запятые допускаются;
-- при `JsonException`/`IOException` возвращает дефолты и пишет предупреждение в лог;
-- `AppSettings.Normalize()` — единая точка валидации (модель, enum, границы длительности, потоков, порога тишины).
-
-Автозапуск хранится в реестре (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PuntoVoice = "<exe>"`); UI настроек читает фактическое состояние реестра, а не только JSON.
-
-## 13. Точки расширения
-
-| Что заменить | Как |
-|---|---|
-| Движок распознавания (Vosk, GPU Whisper, внешний процесс) | Реализовать `ISpeechRecognizer`, подставить в `AppComposition`. Контроллер и UI не меняются. |
-| Модели/источник загрузки | Изменить `WhisperModelCatalog` (или заменить `WhisperModelManager`). |
-| Хоткей (например, `Ctrl+Space`) | Новый `IHotkeySource` + при необходимости новая чистая машина жеста; контроллер принимает `PressAsync(language)` / `ReleaseAsync()`. |
-| Способ вставки | Новый `ITextInjector` или расширение `InjectionMode` + `WindowsTextInjector`. |
-| Хранилище настроек | Реализовать `ISettingsStore` (реестр, БД). |
-| Уведомления | Реализовать `IUserNotifier` (Toast, Telegram и т.п.). |
-| Логирование | Реализовать `IAppLogger` (Serilog, EventLog). |
-
-## 14. Тестируемость
-
-- `PushToTalkGesture` и `TranscriptFormatter` не имеют побочных эффектов и тестируются напрямую.
-- `VoiceInputController` тестируется с фейками всех портов: управляемыми задержками/блокировками распознавания, исключениями, проверкой порядка состояний и уведомлений.
-- `WhisperModelManager` тестируется с подменённым `HttpMessageHandler` (успех, 404, повторное использование файла, прогресс).
-- `JsonSettingsStore` тестируется на временной директории (round-trip, битый JSON, нормализация).
-- Win32-адаптеры (хук, `SendInput`, `WaveInEvent`, Whisper native) в юнит-тестах не поднимаются; они проверяются интеграционно/вручную. В ходе разработки проверены: реальная транскрипция `ru.wav`/`en.wav` моделью `base`, вставка Unicode/эмодзи/переносов и Clipboard-режим в WinForms-поле, синтетический `Shift+Space` (короткий тап → один пробел, удержание → запись и отсечение тишины), проход `Shift+V` без перехвата, оверлей во всех визуальных состояниях.
-
-## 15. Известные ограничения
-
-- `Shift+Space`, удерживаемый дольше 250 мс, перехватывается глобально и работает как push-to-talk: в этот момент пробел не печатается. Короткое нажатие (<250 мс) возвращает обычный пробел; неразрывный пробел Word (`Shift+Space`) заменяется обычным.
-- Для ввода в приложения, запущенные от администратора, PuntoVoice должен быть запущен с теми же правами (UIPI).
-- Нативный рантайм Whisper.net 1.8.1 требует VC++ Redistributable 2015–2022 x64 и AVX/AVX2; для старых CPU нужен пакет `Whisper.net.Runtime.NoAvx`.
-- GPU-ускорение работает через Vulkan (NVIDIA/AMD/Intel) и требует актуальный видеодрайвер; при его отсутствии приложение автоматически использует CPU. Переключение GPU/CPU применяется после перезапуска.
-- Модель не входит в поставку: нужен интернет при первом запуске либо ручное размещение файла.
-- Пакетная обработка после отпускания хоткея: задержка вставки = длительность записи + время инференса (на тестовом CPU `base` ≈ 1.4–1.5 с на 5–7 с речи; на RTX 3050 Laptop через Vulkan после прогрева ≈ 0.3–0.5 с).
-- Clipboard-режим не сохраняет экзотические форматы буфера обмена.
+- 99 юнит-тестов xUnit: state machine, streaming preview (Push → PreviewChanged → fallback/финальный текст), guardrails, настройки, каталог/менеджер TinyASR (скачивание, gzip, ошибки, кэш), жест, форматтер, аудио.
+- PoC (`poc/TinyAsr`): P/Invoke к `tinyasr.dll`, file/streaming замеры на TTS-примерах RU/EN, сравнение с Whisper small/base (Vulkan). PoC LLM — `poc/TextPolishing`.
+- Нативные библиотеки и реальный микрофон в CI не тестируются; проверка выполняется вручную на Windows с реальным аудио.

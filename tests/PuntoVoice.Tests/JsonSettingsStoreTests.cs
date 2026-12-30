@@ -32,9 +32,9 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         AppSettings settings = await store.LoadAsync();
 
-        Assert.Equal("base", settings.ModelId);
         Assert.Equal(InjectionMode.UnicodeTyping, settings.InjectionMode);
         Assert.False(settings.LaunchAtStartup);
+        Assert.True(settings.UseTextPostProcessing);
     }
 
     [Fact]
@@ -45,7 +45,6 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var store = new JsonSettingsStore(path, logger);
         var expected = new AppSettings
         {
-            ModelId = "small",
             InjectionMode = InjectionMode.ClipboardPaste,
             AppendTrailingSpace = false,
             ShowOverlay = false,
@@ -77,7 +76,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         AppSettings settings = await store.LoadAsync();
 
-        Assert.Equal("base", settings.ModelId);
+        Assert.Equal(InjectionMode.UnicodeTyping, settings.InjectionMode);
         Assert.Contains(logger.Entries, entry => entry.StartsWith("WARN", StringComparison.Ordinal));
     }
 
@@ -100,7 +99,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         AppSettings settings = await store.LoadAsync();
 
-        Assert.Equal("base", settings.ModelId);
+        Assert.Equal(InjectionMode.UnicodeTyping, settings.InjectionMode);
         Assert.Equal(100, settings.MinRecordingDurationMs);
         Assert.Equal(64, settings.ThreadCount);
     }

@@ -14,6 +14,8 @@ public interface IVoiceInputController : IAsyncDisposable
 
     event EventHandler<ModelProgressEventArgs>? ProgressChanged;
 
+    event EventHandler<SpeechPreviewEventArgs>? PreviewChanged;
+
     Task InitializeAsync(CancellationToken cancellationToken = default);
 
     ValueTask<bool> PressAsync(InputLanguage language, CancellationToken cancellationToken = default);

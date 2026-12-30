@@ -26,6 +26,7 @@ public sealed class LlamaTextPostProcessor : ITextPostProcessor
     private ModelParams? _modelParams;
     private InputLanguage? _loadedLanguage;
     private int _disposed;
+    private int _available = 1;
 
     public LlamaTextPostProcessor(
         TextModelCatalog catalog,
@@ -36,6 +37,8 @@ public sealed class LlamaTextPostProcessor : ITextPostProcessor
         _modelManager = modelManager ?? throw new ArgumentNullException(nameof(modelManager));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    public bool IsAvailable => Volatile.Read(ref _available) == 1;
 
     public async Task EnsureReadyAsync(
         InputLanguage language,
@@ -54,6 +57,14 @@ public sealed class LlamaTextPostProcessor : ITextPostProcessor
 
             EnsureNativeConfigured();
             UnloadCurrentModel();
+
+            if (!VulkanProbe.HasVulkanDevice())
+            {
+                Volatile.Write(ref _available, 0);
+                throw new ModelProvisioningException(
+                    "Vulkan-совместимая видеокарта не найдена. ИИ-улучшение текста отключено; " +
+                    "распознавание TinyASR продолжает работать на CPU.");
+            }
 
             TextModelDescriptor descriptor = _catalog.Get(language);
             string modelPath = await _modelManager
@@ -88,9 +99,11 @@ public sealed class LlamaTextPostProcessor : ITextPostProcessor
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                Volatile.Write(ref _available, 0);
                 throw new ModelProvisioningException(
                     $"Не удалось загрузить текстовую ИИ-модель '{descriptor.DisplayName}'. " +
-                    "Нужен Vulkan-совместимый GPU и актуальный видеодрайвер.",
+                    "Нужен Vulkan-совместимый GPU и актуальный видеодрайвер. " +
+                    "ИИ-улучшение отключено до перезапуска приложения.",
                     ex);
             }
 

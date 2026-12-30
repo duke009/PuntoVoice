@@ -4,6 +4,8 @@ namespace PuntoVoice.Application.Abstractions;
 
 public interface ITextPostProcessor : IAsyncDisposable
 {
+    bool IsAvailable { get; }
+
     Task EnsureReadyAsync(
         InputLanguage language,
         IProgress<ModelProgress>? progress,

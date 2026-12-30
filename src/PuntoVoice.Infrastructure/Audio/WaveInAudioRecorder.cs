@@ -7,7 +7,7 @@ namespace PuntoVoice.Infrastructure.Audio;
 
 public sealed class WaveInAudioRecorder : IAudioRecorder
 {
-    private const int SampleRate = AudioClip.WhisperSampleRate;
+    private const int SampleRate = AudioClip.DefaultSampleRate;
     private const int BitsPerSample = 16;
     private const int Channels = 1;
     private const int BufferMilliseconds = 50;
@@ -30,6 +30,8 @@ public sealed class WaveInAudioRecorder : IAudioRecorder
     public bool IsRecording => _recording;
 
     public event EventHandler<float>? LevelChanged;
+
+    public event EventHandler<AudioDataEventArgs>? AudioDataAvailable;
 
     public Task StartAsync(int deviceNumber, CancellationToken cancellationToken = default)
     {
@@ -220,12 +222,36 @@ public sealed class WaveInAudioRecorder : IAudioRecorder
 
         ReadOnlySpan<short> pcm = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, usableBytes));
         int peak = 0;
-        foreach (short sample in pcm)
+        float[]? streamedSamples = null;
+        EventHandler<AudioDataEventArgs>? streamHandler = AudioDataAvailable;
+        if (streamHandler is not null)
         {
+            streamedSamples = new float[pcm.Length];
+        }
+
+        for (int index = 0; index < pcm.Length; index++)
+        {
+            short sample = pcm[index];
             int absolute = Math.Abs((int)sample);
             if (absolute > peak)
             {
                 peak = absolute;
+            }
+
+            if (streamedSamples is not null)
+            {
+                streamedSamples[index] = sample / 32768f;
+            }
+        }
+
+        if (streamHandler is not null && streamedSamples is not null)
+        {
+            try
+            {
+                streamHandler(this, new AudioDataEventArgs(streamedSamples));
+            }
+            catch
+            {
             }
         }
 

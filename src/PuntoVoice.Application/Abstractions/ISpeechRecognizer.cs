@@ -9,10 +9,12 @@ public interface ISpeechRecognizer : IAsyncDisposable
     string RuntimeDescription { get; }
 
     Task InitializeAsync(
-        string modelId,
         int threadCount,
-        bool useGpu,
         IProgress<ModelProgress>? progress,
+        CancellationToken cancellationToken = default);
+
+    Task<IStreamingSpeechSession?> StartStreamingAsync(
+        InputLanguage language,
         CancellationToken cancellationToken = default);
 
     Task<Transcript> RecognizeAsync(

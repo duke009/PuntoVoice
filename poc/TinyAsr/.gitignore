@@ -1,0 +1,6 @@
+tinyasr/
+models/
+audio/
+**/bin/
+**/obj/
+*.log

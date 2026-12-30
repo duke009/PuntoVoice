@@ -36,6 +36,7 @@ public sealed class VoiceInputController : IVoiceInputController
 
     private AppSettings _settings = new AppSettings().Normalize();
     private CancellationTokenSource? _sessionCts;
+    private IStreamingSpeechSession? _streamingSession;
     private InputLanguage? _activeLanguage;
     private int _state = (int)VoiceInputState.Idle;
     private volatile bool _ready;
@@ -58,6 +59,7 @@ public sealed class VoiceInputController : IVoiceInputController
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _audioRecorder.AudioDataAvailable += OnAudioDataAvailable;
 
         _commands = Channel.CreateUnbounded<Command>(new UnboundedChannelOptions
         {
@@ -78,6 +80,8 @@ public sealed class VoiceInputController : IVoiceInputController
     public event EventHandler<VoiceInputStateChangedEventArgs>? StateChanged;
 
     public event EventHandler<ModelProgressEventArgs>? ProgressChanged;
+
+    public event EventHandler<SpeechPreviewEventArgs>? PreviewChanged;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -175,24 +179,10 @@ public sealed class VoiceInputController : IVoiceInputController
             await _settingsStore.SaveAsync(normalized, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _settings, normalized);
 
-            bool modelChanged = !string.Equals(previous.ModelId, normalized.ModelId, StringComparison.OrdinalIgnoreCase);
             bool threadsChanged = ResolveThreadCount(previous) != ResolveThreadCount(normalized);
-            bool useGpuChanged = previous.UseGpu != normalized.UseGpu;
             _logger.Info("Настройки сохранены.");
 
-            if (useGpuChanged)
-            {
-                // Переключать GPU/CPU в одном процессе небезопасно для нативного Vulkan-рантайма,
-                // поэтому новая настройка применяется при следующем запуске приложения.
-                _logger.Info("Настройка GPU применится после перезапуска приложения.");
-                Notify(new UserNotification(
-                    modelChanged || threadsChanged
-                        ? "Настройки GPU и модели применятся после перезапуска PuntoVoice."
-                        : "Настройка GPU применится после перезапуска PuntoVoice.",
-                    NotificationSeverity.Info,
-                    ShowBalloon: false));
-            }
-            else if (modelChanged || threadsChanged)
+            if (threadsChanged)
             {
                 await ReloadRecognizerCoreAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -246,6 +236,7 @@ public sealed class VoiceInputController : IVoiceInputController
         }
 
         ResetSession();
+        _audioRecorder.AudioDataAvailable -= OnAudioDataAvailable;
 
         try
         {
@@ -365,6 +356,23 @@ public sealed class VoiceInputController : IVoiceInputController
 
         try
         {
+            IStreamingSpeechSession? streaming = await _speechRecognizer
+                .StartStreamingAsync(language, sessionCts.Token)
+                .ConfigureAwait(false);
+            if (streaming is not null)
+            {
+                streaming.PreviewChanged += OnStreamingPreviewChanged;
+                Volatile.Write(ref _streamingSession, streaming);
+                _logger.Info("Потоковое распознавание TinyASR запущено — доступен живой предпросмотр текста.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Не удалось запустить потоковый предпросмотр; используется обычное распознавание.", ex);
+        }
+
+        try
+        {
             await _audioRecorder.StartAsync(settings.InputDeviceNumber, sessionCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -461,6 +469,20 @@ public sealed class VoiceInputController : IVoiceInputController
         Transcript transcript;
         try
         {
+            IStreamingSpeechSession? streaming = Interlocked.Exchange(ref _streamingSession, null);
+            if (streaming is not null)
+            {
+                streaming.PreviewChanged -= OnStreamingPreviewChanged;
+                try
+                {
+                    await streaming.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Ошибка освобождения потоковой сессии TinyASR.", ex);
+                }
+            }
+
             transcript = await _speechRecognizer.RecognizeAsync(clip, language, sessionCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -593,8 +615,9 @@ public sealed class VoiceInputController : IVoiceInputController
 
     private bool ShouldPostProcess(AppSettings settings, string formattedText) =>
         settings.UseTextPostProcessing
-        && TextCorrectionGuard.CountWords(formattedText) >= 4
-        && _speechRecognizer.RuntimeDescription.StartsWith("GPU", StringComparison.Ordinal);
+        && settings.UseGpu
+        && _textPostProcessor.IsAvailable
+        && TextCorrectionGuard.CountWords(formattedText) >= 4;
 
     private async Task HandleCancelAsync()
     {
@@ -652,22 +675,21 @@ public sealed class VoiceInputController : IVoiceInputController
             _ready = false;
 
             AppSettings settings = CurrentSettings;
-            string modelId = settings.ModelId;
             int threads = ResolveThreadCount(settings);
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetimeCts.Token);
-            _logger.Info($"Инициализация распознавателя: модель '{modelId}', потоков {threads}.");
+            _logger.Info($"Инициализация распознавателя TinyASR, потоков {threads}.");
 
             try
             {
                 var progress = new DelegateProgress<ModelProgress>(RaiseProgress);
                 await _speechRecognizer
-                    .InitializeAsync(modelId, threads, settings.UseGpu, progress, linkedCts.Token)
+                    .InitializeAsync(threads, progress, linkedCts.Token)
                     .ConfigureAwait(false);
                 _recognizerInitializing = false;
                 _ready = true;
                 string device = _speechRecognizer.RuntimeDescription;
-                _logger.Info($"Распознаватель готов: модель '{modelId}', устройство: {device}.");
+                _logger.Info($"Распознаватель готов: {device}.");
                 Notify(new UserNotification(
                     $"Модель распознавания готова ({device}). Удерживайте Shift+Space и говорите.",
                     NotificationSeverity.Success));
@@ -679,7 +701,7 @@ public sealed class VoiceInputController : IVoiceInputController
             catch (Exception ex)
             {
                 _ready = false;
-                _logger.Error($"Не удалось инициализировать распознаватель (модель '{modelId}').", ex);
+                _logger.Error("Не удалось инициализировать распознаватель TinyASR.", ex);
                 Notify(new UserNotification(
                     "Не удалось загрузить модель распознавания: " + ex.Message,
                     NotificationSeverity.Error));
@@ -733,8 +755,57 @@ public sealed class VoiceInputController : IVoiceInputController
         }
     }
 
+    private void OnAudioDataAvailable(object? sender, AudioDataEventArgs e)
+    {
+        IStreamingSpeechSession? streaming = Volatile.Read(ref _streamingSession);
+        if (streaming is null || State != VoiceInputState.Recording)
+        {
+            return;
+        }
+
+        try
+        {
+            streaming.Push(e.Samples);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Не удалось передать аудио в потоковое распознавание.", ex);
+        }
+    }
+
+    private void OnStreamingPreviewChanged(object? sender, SpeechPreviewEventArgs e)
+    {
+        if (State != VoiceInputState.Recording)
+        {
+            return;
+        }
+
+        RaisePreview(e.Text);
+    }
+
+    private void DisposeStreamingSession()
+    {
+        IStreamingSpeechSession? streaming = Interlocked.Exchange(ref _streamingSession, null);
+        if (streaming is null)
+        {
+            return;
+        }
+
+        streaming.PreviewChanged -= OnStreamingPreviewChanged;
+        try
+        {
+            streaming.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Ошибка освобождения потоковой сессии распознавания.", ex);
+        }
+    }
+
     private void ResetSession()
     {
+        DisposeStreamingSession();
+
         CancellationTokenSource? cts = Interlocked.Exchange(ref _sessionCts, null);
         if (cts is not null)
         {
@@ -771,6 +842,28 @@ public sealed class VoiceInputController : IVoiceInputController
             catch (Exception ex)
             {
                 _logger.Warn("Обработчик изменения состояния завершился с ошибкой.", ex);
+            }
+        }
+    }
+
+    private void RaisePreview(string text)
+    {
+        var args = new SpeechPreviewEventArgs(text);
+        EventHandler<SpeechPreviewEventArgs>? handler = PreviewChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        foreach (Delegate subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<SpeechPreviewEventArgs>)subscriber)(this, args);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Обработчик предпросмотра текста завершился с ошибкой.", ex);
             }
         }
     }

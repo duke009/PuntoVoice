@@ -12,8 +12,6 @@ public sealed record AppSettings
 
     public int Version { get; init; } = CurrentVersion;
 
-    public string ModelId { get; init; } = "base";
-
     public InjectionMode InjectionMode { get; init; } = InjectionMode.UnicodeTyping;
 
     public bool AppendTrailingSpace { get; init; } = true;
@@ -38,7 +36,6 @@ public sealed record AppSettings
 
     public AppSettings Normalize()
     {
-        string modelId = string.IsNullOrWhiteSpace(ModelId) ? "base" : ModelId.Trim().ToLowerInvariant();
         InjectionMode injectionMode = Enum.IsDefined(InjectionMode) ? InjectionMode : InjectionMode.UnicodeTyping;
         int inputDeviceNumber = InputDeviceNumber < -1 ? -1 : InputDeviceNumber;
         int minRecordingDurationMs = Math.Clamp(MinRecordingDurationMs <= 0 ? 350 : MinRecordingDurationMs, 100, 5_000);
@@ -54,7 +51,6 @@ public sealed record AppSettings
         return this with
         {
             Version = CurrentVersion,
-            ModelId = modelId,
             InjectionMode = injectionMode,
             InputDeviceNumber = inputDeviceNumber,
             MinRecordingDurationMs = minRecordingDurationMs,

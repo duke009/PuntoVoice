@@ -2,9 +2,9 @@ namespace PuntoVoice.Core;
 
 public sealed class AudioClip
 {
-    public const int WhisperSampleRate = 16_000;
+    public const int DefaultSampleRate = 16_000;
 
-    public AudioClip(ReadOnlyMemory<float> samples, int sampleRate = WhisperSampleRate)
+    public AudioClip(ReadOnlyMemory<float> samples, int sampleRate = DefaultSampleRate)
     {
         if (sampleRate <= 0)
         {
@@ -15,7 +15,7 @@ public sealed class AudioClip
         SampleRate = sampleRate;
     }
 
-    public static AudioClip Empty { get; } = new(ReadOnlyMemory<float>.Empty, WhisperSampleRate);
+    public static AudioClip Empty { get; } = new(ReadOnlyMemory<float>.Empty, DefaultSampleRate);
 
     public ReadOnlyMemory<float> Samples { get; }
 

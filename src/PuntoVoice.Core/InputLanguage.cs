@@ -12,7 +12,7 @@ public static class InputLanguageExtensions
     private const int PrimaryLanguageRussian = 0x19;
     private const int PrimaryLanguageMask = 0x03FF;
 
-    public static string ToWhisperCode(this InputLanguage language) =>
+    public static string ToRecognitionCode(this InputLanguage language) =>
         language == InputLanguage.Russian ? "ru" : "en";
 
     public static string ToShortLabel(this InputLanguage language) =>

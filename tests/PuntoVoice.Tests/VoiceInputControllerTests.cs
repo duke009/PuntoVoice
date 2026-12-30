@@ -17,14 +17,12 @@ public sealed class VoiceInputControllerTests
             SilenceRmsThreshold = 0.001,
             AppendTrailingSpace = true,
             InjectionMode = InjectionMode.ClipboardPaste,
-            ModelId = "base",
             ThreadCount = 2
         });
 
         await harness.Controller.InitializeAsync();
 
         Assert.True(harness.Controller.IsReady);
-        Assert.Equal("base", harness.Recognizer.LastModelId);
         Assert.Equal(2, harness.Recognizer.LastThreadCount);
 
         Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
@@ -37,7 +35,7 @@ public sealed class VoiceInputControllerTests
             description: "текст вставлен, состояние Idle");
 
         Assert.Equal(InputLanguage.Russian, harness.Recognizer.LastLanguage);
-        Assert.Equal("ru", InputLanguage.Russian.ToWhisperCode());
+        Assert.Equal("ru", InputLanguage.Russian.ToRecognitionCode());
 
         (string text, InjectionMode mode) = Assert.Single(harness.Injector.Injections);
         Assert.Equal("привет мир ", text);
@@ -270,7 +268,6 @@ public sealed class VoiceInputControllerTests
             SilenceRmsThreshold = 0.001,
             AppendTrailingSpace = true,
             InjectionMode = InjectionMode.ClipboardPaste,
-            ModelId = "base",
             ThreadCount = 2
         });
         harness.Recognizer.ResultFactory = (_, _) => "hello";
@@ -302,7 +299,7 @@ public sealed class VoiceInputControllerTests
     }
 
     [Fact]
-    public async Task UpdateSettings_WithNewModel_ReinitializesRecognizer()
+    public async Task UpdateSettings_WithNewThreadCount_ReinitializesRecognizer()
     {
         await using var harness = new Harness();
         await harness.Controller.InitializeAsync();
@@ -310,25 +307,22 @@ public sealed class VoiceInputControllerTests
 
         AppSettings updated = harness.Controller.CurrentSettings with
         {
-            ModelId = "small",
             ThreadCount = 3
         };
 
         await harness.Controller.UpdateSettingsAsync(updated);
 
         Assert.Equal(2, harness.Recognizer.InitializeCalls);
-        Assert.Equal("small", harness.Recognizer.LastModelId);
         Assert.Equal(3, harness.Recognizer.LastThreadCount);
         Assert.True(harness.Controller.IsReady);
-        Assert.Equal("small", harness.SettingsStore.Saved!.ModelId);
+        Assert.Equal(3, harness.SettingsStore.Saved!.ThreadCount);
     }
 
     [Fact]
-    public async Task UpdateSettings_UseGpuChange_IsSavedAndRequiresRestart()
+    public async Task UpdateSettings_UseGpuChange_IsSavedWithoutRestart()
     {
         await using var harness = new Harness();
         await harness.Controller.InitializeAsync();
-        Assert.True(harness.Recognizer.LastUseGpu);
 
         AppSettings gpuOff = harness.Controller.CurrentSettings with { UseGpu = false };
         await harness.Controller.UpdateSettingsAsync(gpuOff);
@@ -336,7 +330,6 @@ public sealed class VoiceInputControllerTests
         Assert.Equal(1, harness.Recognizer.InitializeCalls);
         Assert.False(harness.SettingsStore.Saved!.UseGpu);
         Assert.False(harness.Controller.CurrentSettings.UseGpu);
-        Assert.True(harness.Notifier.HasMessage(NotificationSeverity.Info, "после перезапуска"));
         Assert.True(harness.Controller.IsReady);
     }
 
@@ -393,7 +386,6 @@ public sealed class VoiceInputControllerTests
             ThreadCount = 2,
             AppendTrailingSpace = true,
             UseTextPostProcessing = true,
-            ModelId = "base"
         });
         harness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
         harness.Recognizer.ResultFactory = (_, _) => "я хачу сказать што эта программ очень удобная";
@@ -436,7 +428,6 @@ public sealed class VoiceInputControllerTests
             ThreadCount = 2,
             AppendTrailingSpace = true,
             UseTextPostProcessing = true,
-            ModelId = "base"
         });
         harness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
         harness.Recognizer.ResultFactory = (_, _) => "вчера мы ходили в магазин и купили хлеб молоко и сыр";
@@ -467,7 +458,6 @@ public sealed class VoiceInputControllerTests
             ThreadCount = 2,
             AppendTrailingSpace = true,
             UseTextPostProcessing = true,
-            ModelId = "base"
         });
         harness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
         harness.Recognizer.ResultFactory = (_, _) => "программа работает быстро и стабильно но иногда путает слова";
@@ -497,7 +487,6 @@ public sealed class VoiceInputControllerTests
             ThreadCount = 2,
             AppendTrailingSpace = true,
             UseTextPostProcessing = true,
-            ModelId = "base"
         });
         harness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
         harness.Recognizer.ResultFactory = (_, _) => "программа работает быстро и стабильно но иногда путает слова";
@@ -527,7 +516,6 @@ public sealed class VoiceInputControllerTests
             ThreadCount = 2,
             AppendTrailingSpace = true,
             UseTextPostProcessing = true,
-            ModelId = "base"
         });
         harness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
         harness.Recognizer.ResultFactory = (_, _) => "программа работает быстро и стабильно но иногда путает слова";
@@ -560,7 +548,6 @@ public sealed class VoiceInputControllerTests
             SilenceRmsThreshold = 0.001,
             ThreadCount = 2,
             UseTextPostProcessing = true,
-            ModelId = "base"
         }))
         {
             shortHarness.Recognizer.RuntimeDescription = "GPU (Vulkan)";
@@ -587,10 +574,9 @@ public sealed class VoiceInputControllerTests
             SilenceRmsThreshold = 0.001,
             ThreadCount = 2,
             UseTextPostProcessing = true,
-            ModelId = "base"
+            UseGpu = false,
         }))
         {
-            cpuHarness.Recognizer.RuntimeDescription = "CPU";
             cpuHarness.Recognizer.ResultFactory = (_, _) => "программа работает быстро и стабильно но иногда путает слова";
             cpuHarness.TextPostProcessor.Candidate = "Программа работает быстро и стабильно, но иногда путает слова.";
 
@@ -608,6 +594,76 @@ public sealed class VoiceInputControllerTests
             Assert.Equal(0, cpuHarness.TextPostProcessor.EnsureCalls);
             Assert.Equal(0, cpuHarness.TextPostProcessor.CorrectCalls);
         }
+    }
+
+    [Fact]
+    public async Task PressRelease_WithStreamingSession_ShowsPreviewAndInjectsFinishedText()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            UseTextPostProcessing = false
+        });
+        var session = new FakeStreamingSpeechSession(InputLanguage.Russian);
+        harness.Recognizer.StreamingSessionFactory = _ => session;
+        harness.Recognizer.ResultFactory = (_, _) => "Привет, это проверка голосового ввода.";
+        var previews = new List<string>();
+        harness.Controller.PreviewChanged += (_, e) =>
+        {
+            lock (previews)
+            {
+                previews.Add(e.Text);
+            }
+        };
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+
+        float[] chunk = { 0.1f, 0.2f, 0.1f };
+        harness.Recorder.RaiseAudio(chunk);
+        session.RaisePreview("Привет, это");
+        session.RaisePreview("Привет, это проверка");
+
+        await harness.Controller.ReleaseAsync();
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "потоковый текст вставлен, состояние Idle");
+
+        Assert.Equal("Привет, это проверка голосового ввода. ", Assert.Single(harness.Injector.Injections).Text);
+        Assert.Equal(1, harness.Recognizer.StartStreamingCalls);
+        Assert.Equal(InputLanguage.Russian, harness.Recognizer.LastStreamingLanguage);
+        Assert.Equal(1, session.PushCalls);
+        Assert.Equal(0, session.FinishCalls);
+        Assert.True(session.Disposed);
+        Assert.Equal(1, harness.Recognizer.RecognizeCalls);
+        Assert.Equal(new[] { "Привет, это", "Привет, это проверка" }, previews);
+    }
+
+    [Fact]
+    public async Task PressRelease_WithoutStreamingSession_StillInjectsFileRecognition()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            UseTextPostProcessing = false
+        });
+        harness.Recognizer.ResultFactory = (_, _) => "резервный текст";
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "резервный текст вставлен, состояние Idle");
+
+        Assert.Equal("резервный текст ", Assert.Single(harness.Injector.Injections).Text);
+        Assert.Equal(1, harness.Recognizer.StartStreamingCalls);
+        Assert.Equal(1, harness.Recognizer.RecognizeCalls);
     }
 
     private sealed class Harness : IAsyncDisposable

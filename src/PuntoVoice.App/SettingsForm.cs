@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using PuntoVoice.App.Services;
 using PuntoVoice.Core;
-using PuntoVoice.Infrastructure.Speech;
 
 namespace PuntoVoice.App;
 
@@ -9,7 +8,6 @@ internal sealed class SettingsForm : Form
 {
     private readonly float _scale;
     private readonly AppSettings _original;
-    private readonly ComboBox _modelCombo;
     private readonly ComboBox _injectionCombo;
     private readonly ComboBox _microphoneCombo;
     private readonly CheckBox _trailingSpaceCheck;
@@ -21,8 +19,7 @@ internal sealed class SettingsForm : Form
 
     public SettingsForm(
         AppSettings settings,
-        IReadOnlyList<AudioDeviceInfo> devices,
-        IReadOnlyList<WhisperModelDescriptor> models)
+        IReadOnlyList<AudioDeviceInfo> devices)
     {
         _original = (settings ?? throw new ArgumentNullException(nameof(settings))).Normalize();
         _scale = DetectScale();
@@ -32,7 +29,7 @@ internal sealed class SettingsForm : Form
         Icon = _icon;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(248, 249, 252);
-        ClientSize = new Size(S(700f), S(548f));
+        ClientSize = new Size(S(700f), S(520f));
         Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -44,13 +41,13 @@ internal sealed class SettingsForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 13,
+            RowCount = 12,
             Padding = new Padding(S(22f), S(18f), S(22f), S(18f))
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(230f)));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        for (int row = 0; row < 11; row++)
+        for (int row = 0; row < 10; row++)
         {
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -71,35 +68,20 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(introLabel, 0, 0);
         layout.SetColumnSpan(introLabel, 2);
 
-        layout.Controls.Add(CreateLabel("Модель распознавания:"), 0, 1);
-        _modelCombo = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(S(3f), S(2f), S(3f), S(2f))
-        };
-        foreach (WhisperModelDescriptor model in models)
-        {
-            _modelCombo.Items.Add(new ModelItem(model));
-        }
-
-        SelectModel(models);
-        layout.Controls.Add(_modelCombo, 1, 1);
-
-        var modelHint = new Label
+        var recognitionInfo = new Label
         {
             AutoSize = false,
             Dock = DockStyle.Fill,
-            Height = S(48f),
+            Height = S(52f),
             Font = new Font("Segoe UI", 8.25f, FontStyle.Regular, GraphicsUnit.Point),
             ForeColor = Color.FromArgb(105, 110, 124),
-            Text = "Base — лучший выбор для начала. Small точнее для русского, но заметно медленнее. " +
-                   "Модель хранится локально и работает офлайн; новая модель скачается один раз при выборе."
+            Text = "Распознавание речи: TinyASR (RU/EN) — локально на CPU, с живым предпросмотром текста. " +
+                   "Модель ≈38 МБ скачается один раз при первом запуске, интернет для работы не нужен."
         };
-        layout.Controls.Add(modelHint, 0, 2);
-        layout.SetColumnSpan(modelHint, 2);
+        layout.Controls.Add(recognitionInfo, 0, 1);
+        layout.SetColumnSpan(recognitionInfo, 2);
 
-        layout.Controls.Add(CreateLabel("Способ вставки:"), 0, 3);
+        layout.Controls.Add(CreateLabel("Способ вставки:"), 0, 2);
         _injectionCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
@@ -113,7 +95,7 @@ internal sealed class SettingsForm : Form
             InjectionMode.ClipboardPaste,
             "Через буфер обмена (Ctrl+V)"));
         SelectInjectionMode();
-        layout.Controls.Add(_injectionCombo, 1, 3);
+        layout.Controls.Add(_injectionCombo, 1, 2);
 
         var injectionHint = new Label
         {
@@ -124,10 +106,10 @@ internal sealed class SettingsForm : Form
             ForeColor = Color.FromArgb(105, 110, 124),
             Text = "Unicode-ввод не изменяет буфер обмена. Режим Ctrl+V полезен, если приложение не принимает посимвольный ввод."
         };
-        layout.Controls.Add(injectionHint, 0, 4);
+        layout.Controls.Add(injectionHint, 0, 3);
         layout.SetColumnSpan(injectionHint, 2);
 
-        layout.Controls.Add(CreateLabel("Микрофон:"), 0, 5);
+        layout.Controls.Add(CreateLabel("Микрофон:"), 0, 4);
         _microphoneCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
@@ -141,7 +123,7 @@ internal sealed class SettingsForm : Form
         }
 
         SelectMicrophone();
-        layout.Controls.Add(_microphoneCombo, 1, 5);
+        layout.Controls.Add(_microphoneCombo, 1, 4);
 
         _trailingSpaceCheck = new CheckBox
         {
@@ -150,7 +132,7 @@ internal sealed class SettingsForm : Form
             Margin = new Padding(S(3f), S(10f), S(3f), S(2f)),
             Text = "Добавлять пробел в конце вставленного текста"
         };
-        layout.Controls.Add(_trailingSpaceCheck, 0, 6);
+        layout.Controls.Add(_trailingSpaceCheck, 0, 5);
         layout.SetColumnSpan(_trailingSpaceCheck, 2);
 
         _overlayCheck = new CheckBox
@@ -160,7 +142,7 @@ internal sealed class SettingsForm : Form
             Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
             Text = "Показывать индикатор записи и распознавания"
         };
-        layout.Controls.Add(_overlayCheck, 0, 7);
+        layout.Controls.Add(_overlayCheck, 0, 6);
         layout.SetColumnSpan(_overlayCheck, 2);
 
         _startupCheck = new CheckBox
@@ -170,7 +152,7 @@ internal sealed class SettingsForm : Form
             Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
             Text = "Запускать PuntoVoice при входе в Windows"
         };
-        layout.Controls.Add(_startupCheck, 0, 8);
+        layout.Controls.Add(_startupCheck, 0, 7);
         layout.SetColumnSpan(_startupCheck, 2);
 
         _gpuCheck = new CheckBox
@@ -178,9 +160,9 @@ internal sealed class SettingsForm : Form
             AutoSize = true,
             Checked = _original.UseGpu,
             Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
-            Text = "Использовать GPU (Vulkan), если доступен (при смене перезапустите приложение)"
+            Text = "Использовать GPU (Vulkan) для ИИ-улучшения текста, если доступен"
         };
-        layout.Controls.Add(_gpuCheck, 0, 9);
+        layout.Controls.Add(_gpuCheck, 0, 8);
         layout.SetColumnSpan(_gpuCheck, 2);
 
         _textPolishCheck = new CheckBox
@@ -190,7 +172,7 @@ internal sealed class SettingsForm : Form
             Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
             Text = "Улучшать текст с помощью ИИ (GPU; модель ~1 ГБ на язык скачается при первом использовании)"
         };
-        layout.Controls.Add(_textPolishCheck, 0, 10);
+        layout.Controls.Add(_textPolishCheck, 0, 9);
         layout.SetColumnSpan(_textPolishCheck, 2);
 
         var saveButton = new Button
@@ -227,7 +209,7 @@ internal sealed class SettingsForm : Form
         buttonsPanel.Controls.Add(saveButton);
         buttonsPanel.Controls.Add(cancelButton);
 
-        layout.Controls.Add(buttonsPanel, 0, 12);
+        layout.Controls.Add(buttonsPanel, 0, 11);
         layout.SetColumnSpan(buttonsPanel, 2);
 
         Controls.Add(layout);
@@ -290,24 +272,6 @@ internal sealed class SettingsForm : Form
 
     private int S(float logicalPixels) => (int)MathF.Round(logicalPixels * _scale);
 
-    private void SelectModel(IReadOnlyList<WhisperModelDescriptor> models)
-    {
-        for (int index = 0; index < _modelCombo.Items.Count; index++)
-        {
-            if (_modelCombo.Items[index] is ModelItem item
-                && string.Equals(item.Descriptor.Id, _original.ModelId, StringComparison.OrdinalIgnoreCase))
-            {
-                _modelCombo.SelectedIndex = index;
-                return;
-            }
-        }
-
-        if (_modelCombo.Items.Count > 0)
-        {
-            _modelCombo.SelectedIndex = 0;
-        }
-    }
-
     private void SelectInjectionMode()
     {
         for (int index = 0; index < _injectionCombo.Items.Count; index++)
@@ -338,8 +302,7 @@ internal sealed class SettingsForm : Form
 
     private void OnSaveClicked(object? sender, EventArgs e)
     {
-        if (_modelCombo.SelectedItem is not ModelItem model
-            || _injectionCombo.SelectedItem is not InjectionItem injection
+        if (_injectionCombo.SelectedItem is not InjectionItem injection
             || _microphoneCombo.SelectedItem is not DeviceItem device)
         {
             return;
@@ -347,7 +310,6 @@ internal sealed class SettingsForm : Form
 
         Result = (_original with
         {
-            ModelId = model.Descriptor.Id,
             InjectionMode = injection.Mode,
             InputDeviceNumber = device.Number,
             AppendTrailingSpace = _trailingSpaceCheck.Checked,
@@ -359,18 +321,6 @@ internal sealed class SettingsForm : Form
 
         DialogResult = DialogResult.OK;
         Close();
-    }
-
-    private sealed class ModelItem
-    {
-        public ModelItem(WhisperModelDescriptor descriptor)
-        {
-            Descriptor = descriptor;
-        }
-
-        public WhisperModelDescriptor Descriptor { get; }
-
-        public override string ToString() => $"{Descriptor.DisplayName} ({Descriptor.ApproximateSize})";
     }
 
     private sealed class InjectionItem
