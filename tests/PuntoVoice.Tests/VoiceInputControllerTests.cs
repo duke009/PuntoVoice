@@ -601,6 +601,73 @@ public sealed class VoiceInputControllerTests
     }
 
     [Fact]
+    public async Task PressRelease_WhenFinalPassIsEmptyButPreviewHasText_InjectsPreviewWord()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            AppendTrailingSpace = true,
+            UseTextPostProcessing = false
+        });
+        var session = new FakeStreamingSpeechSession(InputLanguage.Russian);
+        harness.Recognizer.StreamingSessionFactory = _ => session;
+        harness.Recognizer.ResultFactory = (_, _) => string.Empty;
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        session.RaisePreview("Ханчжоу");
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "слово из предпросмотра вставлено, состояние Idle");
+
+        Assert.Equal("Ханчжоу ", Assert.Single(harness.Injector.Injections).Text);
+        Assert.DoesNotContain(
+            harness.Notifier.Messages,
+            message => message.Message.Contains("Речь не распознана", StringComparison.Ordinal));
+        Assert.Contains(
+            harness.Logger.Entries,
+            entry => entry.Contains("живого предпросмотра", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task PressRelease_PreviewTextDoesNotLeakIntoNextSession()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            UseTextPostProcessing = false
+        });
+        var firstSession = new FakeStreamingSpeechSession(InputLanguage.Russian);
+        var secondSession = new FakeStreamingSpeechSession(InputLanguage.Russian);
+        int call = 0;
+        harness.Recognizer.StreamingSessionFactory = _ => call++ == 0 ? firstSession : secondSession;
+        harness.Recognizer.ResultFactory = (_, _) => string.Empty;
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        firstSession.RaisePreview("Ханчжоу");
+        await harness.Controller.ReleaseAsync();
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "первое слово вставлено");
+
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle
+                  && harness.Notifier.HasMessage(NotificationSeverity.Warning, "Речь не распознана"),
+            description: "вторая пустая сессия не использует старый предпросмотр");
+
+        Assert.Equal("Ханчжоу ", Assert.Single(harness.Injector.Injections).Text);
+    }
+
+    [Fact]
     public async Task PressRelease_WithParagraphBreaks_InjectsSingleLineWithoutEnter()
     {
         await using var harness = new Harness(new AppSettings

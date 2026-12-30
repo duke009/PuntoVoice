@@ -38,6 +38,7 @@ public sealed class VoiceInputController : IVoiceInputController
     private AppSettings _settings = new AppSettings().Normalize();
     private CancellationTokenSource? _sessionCts;
     private IStreamingSpeechSession? _streamingSession;
+    private string _lastPreviewText = string.Empty;
     private InputLanguage? _activeLanguage;
     private int _state = (int)VoiceInputState.Idle;
     private volatile bool _ready;
@@ -355,6 +356,7 @@ public sealed class VoiceInputController : IVoiceInputController
         var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         Volatile.Write(ref _sessionCts, sessionCts);
         _activeLanguage = language;
+        Volatile.Write(ref _lastPreviewText, string.Empty);
         SetState(VoiceInputState.Recording, language);
 
         try
@@ -507,6 +509,16 @@ public sealed class VoiceInputController : IVoiceInputController
         }
 
         double recognitionMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+        if (string.IsNullOrWhiteSpace(transcript.Text))
+        {
+            string previewFallback = Volatile.Read(ref _lastPreviewText);
+            if (!string.IsNullOrWhiteSpace(previewFallback))
+            {
+                _logger.Warn("Финальный проход TinyASR не вернул текст — использую текст живого предпросмотра.");
+                transcript = new Transcript(previewFallback, language);
+            }
+        }
+
         string text = TranscriptFormatter.Format(transcript.Text, settings.AppendTrailingSpace);
 
         if (text.Length == 0)
@@ -813,6 +825,7 @@ public sealed class VoiceInputController : IVoiceInputController
             return;
         }
 
+        Volatile.Write(ref _lastPreviewText, e.Text);
         RaisePreview(e.Text);
     }
 
@@ -838,6 +851,7 @@ public sealed class VoiceInputController : IVoiceInputController
     private void ResetSession()
     {
         DisposeStreamingSession();
+        Volatile.Write(ref _lastPreviewText, string.Empty);
 
         CancellationTokenSource? cts = Interlocked.Exchange(ref _sessionCts, null);
         if (cts is not null)
