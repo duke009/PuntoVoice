@@ -20,7 +20,7 @@ public interface IVoiceInputController : IAsyncDisposable
 
     ValueTask<bool> PressAsync(InputLanguage language, CancellationToken cancellationToken = default);
 
-    ValueTask ReleaseAsync();
+    ValueTask ReleaseAsync(bool skipTextPostProcessing = false);
 
     ValueTask CancelAsync();
 

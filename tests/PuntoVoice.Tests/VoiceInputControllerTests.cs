@@ -121,6 +121,10 @@ public sealed class VoiceInputControllerTests
             () => harness.Notifier.HasMessage(NotificationSeverity.Warning, "Речь не распознана"),
             description: "уведомление о нераспознанной речи");
 
+        UserNotification notification = Assert.Single(
+            harness.Notifier.Messages,
+            message => message.Message.Contains("Речь не распознана", StringComparison.Ordinal));
+        Assert.False(notification.ShowBalloon);
         Assert.Equal(VoiceInputState.Idle, harness.Controller.State);
         Assert.Equal(1, harness.Recognizer.RecognizeCalls);
         Assert.Equal(0, harness.Injector.Calls);
@@ -594,6 +598,40 @@ public sealed class VoiceInputControllerTests
             Assert.Equal(0, cpuHarness.TextPostProcessor.EnsureCalls);
             Assert.Equal(0, cpuHarness.TextPostProcessor.CorrectCalls);
         }
+    }
+
+    [Fact]
+    public async Task ReleaseWithCtrlHeld_SkipsAiPolishing_AndInjectsRawText()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            AppendTrailingSpace = true,
+            UseTextPostProcessing = true,
+            UseGpu = true
+        });
+        harness.Recognizer.ResultFactory = (_, _) => "программа работает быстро и стабильно но иногда путает слова";
+        harness.TextPostProcessor.Candidate = "Программа работает быстро и стабильно, но иногда путает слова.";
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync(skipTextPostProcessing: true);
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "исходный текст вставлен без ИИ, состояние Idle");
+
+        Assert.Equal(
+            "программа работает быстро и стабильно но иногда путает слова ",
+            Assert.Single(harness.Injector.Injections).Text);
+        Assert.Equal(0, harness.TextPostProcessor.EnsureCalls);
+        Assert.Equal(0, harness.TextPostProcessor.CorrectCalls);
+        Assert.DoesNotContain(VoiceInputState.Polishing, harness.States);
+        Assert.Contains(
+            harness.Logger.Entries,
+            entry => entry.Contains("Ctrl", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -29,12 +29,14 @@ internal sealed class StatusOverlayForm : Form
     private readonly Font _subtitleFont = new("Segoe UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
     private readonly Font _previewFont = new("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
     private readonly Font _badgeFont = new("Segoe UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
+    private readonly Font _aiBadgeFont = new("Segoe UI", 8f, FontStyle.Bold, GraphicsUnit.Point);
     private readonly Font _symbolFont = new("Segoe UI", 12.5f, FontStyle.Bold, GraphicsUnit.Point);
 
     private OverlayVisualState _visualState = OverlayVisualState.Hidden;
     private string _title = string.Empty;
     private string _subtitle = string.Empty;
     private string _previewText = string.Empty;
+    private bool _skipAi;
     private string _badge = string.Empty;
     private InputLanguage? _badgeLanguage;
     private Color _accent = Color.FromArgb(122, 92, 255);
@@ -166,6 +168,35 @@ internal sealed class StatusOverlayForm : Form
         _targetLevel = Math.Clamp(level, 0f, 1f);
     }
 
+    public void ShowSkipAiNotice(bool enabled)
+    {
+        if (_skipAi == enabled)
+        {
+            return;
+        }
+
+        _skipAi = enabled;
+        if (_visualState != OverlayVisualState.Recording)
+        {
+            return;
+        }
+
+        _subtitle = enabled
+            ? "Ctrl — без ИИ-улучшения"
+            : "Отпустите Shift+Space — текст появится в поле";
+
+        if (IsHandleCreated)
+        {
+            ApplyMetrics();
+            if (Visible)
+            {
+                PositionOnScreen();
+            }
+        }
+
+        Invalidate();
+    }
+
     public void UpdatePreview(string text)
     {
         if (_visualState != OverlayVisualState.Recording)
@@ -268,6 +299,7 @@ internal sealed class StatusOverlayForm : Form
             _subtitleFont.Dispose();
             _previewFont.Dispose();
             _badgeFont.Dispose();
+            _aiBadgeFont.Dispose();
             _symbolFont.Dispose();
             Region = null;
             _roundedRegion?.Dispose();
@@ -280,8 +312,21 @@ internal sealed class StatusOverlayForm : Form
     private void ApplyMetrics()
     {
         bool hasPreview = _previewText.Length > 0;
-        int width = S(hasPreview ? 620f : 470f);
-        int height = S(hasPreview ? 116f : 78f);
+        int width = S(hasPreview ? (_skipAi ? 668f : 620f) : (_skipAi ? 510f : 470f));
+        int height = S(78f);
+        if (hasPreview)
+        {
+            using Graphics graphics = Graphics.FromHwnd(IntPtr.Zero);
+            float titleHeight = _titleFont.GetHeight(graphics);
+            float subtitleHeight = _subtitleFont.GetHeight(graphics);
+            float previewHeight = MeasurePreviewHeight(graphics, GetPreviewTextWidth(width));
+            float contentHeight = titleHeight + S(2f) + subtitleHeight + S(5f) + previewHeight;
+            int desiredHeight = (int)Math.Ceiling(contentHeight + S(56f));
+            int workingAreaHeight = Screen.FromPoint(Cursor.Position).WorkingArea.Height;
+            int maxHeight = Math.Max(S(116f), (int)Math.Round(workingAreaHeight * 0.62d));
+            height = Math.Clamp(desiredHeight, S(116f), maxHeight);
+        }
+
         ClientSize = new Size(width, height);
 
         using GraphicsPath path = CreateRoundedRectangle(
@@ -293,8 +338,32 @@ internal sealed class StatusOverlayForm : Form
         oldRegion?.Dispose();
     }
 
+    private int GetPreviewTextWidth(int formWidth)
+    {
+        float textLeft = S(76f);
+        float skipAiReserve = _skipAi ? S(28f) + S(10f) : 0f;
+        float textRight = formWidth - S(20f) - (S(78f) + S(12f)) - skipAiReserve;
+        return (int)Math.Max(S(80f), textRight - textLeft);
+    }
+
+    private float MeasurePreviewHeight(Graphics graphics, float width)
+    {
+        if (_previewText.Length == 0)
+        {
+            return 0f;
+        }
+
+        float lineHeight = _previewFont.GetHeight(graphics);
+        SizeF measured = graphics.MeasureString(
+            _previewText,
+            _previewFont,
+            new SizeF(Math.Max(1f, width), 10_000f));
+        return Math.Max(lineHeight, measured.Height);
+    }
+
     private void ResetPreview()
     {
+        _skipAi = false;
         if (_previewText.Length == 0)
         {
             return;
@@ -315,20 +384,8 @@ internal sealed class StatusOverlayForm : Form
         }
 
         string collapsed = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        const int maxLength = 70;
-        if (collapsed.Length <= maxLength)
-        {
-            return collapsed;
-        }
-
-        int cut = collapsed.Length - maxLength;
-        int nextSpace = collapsed.IndexOf(' ', cut);
-        if (nextSpace > 0 && nextSpace < collapsed.Length - 8)
-        {
-            cut = nextSpace + 1;
-        }
-
-        return "…" + collapsed[cut..];
+        const int maxLength = 2000;
+        return collapsed.Length <= maxLength ? collapsed : collapsed[..maxLength].TrimEnd() + "…";
     }
 
     private void ShowPersistent()
@@ -583,6 +640,32 @@ internal sealed class StatusOverlayForm : Form
         graphics.DrawPath(borderPen, borderPath);
     }
 
+    private void DrawAiDisabledIcon(Graphics graphics, RectangleF rect)
+    {
+        Color red = Color.FromArgb(255, 92, 92);
+        using var fill = new SolidBrush(Color.FromArgb(90, 46, 24, 28));
+        using var ringPen = new Pen(red, Math.Max(1.8f, S(2f)));
+        graphics.FillEllipse(fill, rect);
+        graphics.DrawEllipse(ringPen, rect);
+
+        using var textBrush = new SolidBrush(Color.FromArgb(250, 255, 255, 255));
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center
+        };
+        graphics.DrawString("AI", _aiBadgeFont, textBrush, rect, format);
+
+        float inset = rect.Width * 0.14f;
+        using var slashPen = new Pen(red, Math.Max(2f, S(2.4f)));
+        graphics.DrawLine(
+            slashPen,
+            rect.Left + inset,
+            rect.Top + inset,
+            rect.Right - inset,
+            rect.Bottom - inset);
+    }
+
     private void DrawTexts(Graphics graphics)
     {
         bool hasProgress = _visualState == OverlayVisualState.Loading && _progress is not null;
@@ -594,18 +677,23 @@ internal sealed class StatusOverlayForm : Form
         float rightPadding = S(20f);
         float badgeWidth = hasProgress ? S(58f) : showFlag ? S(78f) : S(46f);
         float badgeHeight = S(28f);
+        float badgeReserve = badgeText.Length > 0 ? badgeWidth + S(12f) : 0f;
+        float aiBadgeSize = S(28f);
+        float skipAiReserve = _skipAi ? aiBadgeSize + S(10f) : 0f;
         float textLeft = S(76f);
-        float textRight = Width - rightPadding - (badgeText.Length > 0 ? badgeWidth + S(12f) : 0f);
+        float textRight = Width - rightPadding - badgeReserve - skipAiReserve;
         float textWidth = Math.Max(S(60f), textRight - textLeft);
 
         bool hasPreview = _previewText.Length > 0;
         float titleHeight = _titleFont.GetHeight(graphics);
         float subtitleHeight = _subtitleFont.GetHeight(graphics);
-        float previewHeight = hasPreview ? _previewFont.GetHeight(graphics) : 0f;
+        float previewHeight = hasPreview ? MeasurePreviewHeight(graphics, textWidth) : 0f;
         float lineGap = S(2f);
         float previewGap = hasPreview ? S(5f) : 0f;
         float totalHeight = titleHeight + lineGap + subtitleHeight + previewGap + previewHeight;
-        float top = (Height - totalHeight) / 2f - (hasProgress ? S(3f) : 0f);
+        float top = Math.Max(
+            S(12f),
+            (Height - totalHeight) / 2f - (hasProgress ? S(3f) : 0f));
 
         using var titleBrush = new SolidBrush(Color.FromArgb(245, 255, 255, 255));
         using var subtitleBrush = new SolidBrush(Color.FromArgb(190, 255, 255, 255));
@@ -615,6 +703,12 @@ internal sealed class StatusOverlayForm : Form
             Trimming = StringTrimming.EllipsisCharacter,
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center
+        };
+        using var previewFormat = new StringFormat(StringFormatFlags.LineLimit)
+        {
+            Trimming = StringTrimming.EllipsisCharacter,
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Near
         };
 
         graphics.DrawString(
@@ -634,12 +728,22 @@ internal sealed class StatusOverlayForm : Form
 
         if (hasPreview)
         {
+            float previewTop = subtitleTop + subtitleHeight + previewGap;
+            float availableHeight = Math.Max(previewHeight + S(2f), Height - previewTop - S(10f));
             graphics.DrawString(
                 _previewText,
                 _previewFont,
                 previewBrush,
-                new RectangleF(textLeft, subtitleTop + subtitleHeight + previewGap, textWidth, previewHeight + S(2f)),
-                textFormat);
+                new RectangleF(textLeft, previewTop, textWidth, availableHeight),
+                previewFormat);
+        }
+
+        if (_skipAi)
+        {
+            float aiX = Width - rightPadding - badgeReserve - aiBadgeSize;
+            DrawAiDisabledIcon(
+                graphics,
+                new RectangleF(aiX, (Height - aiBadgeSize) / 2f, aiBadgeSize, aiBadgeSize));
         }
 
         if (badgeText.Length > 0)

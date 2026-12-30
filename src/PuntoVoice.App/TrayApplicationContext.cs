@@ -28,6 +28,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _initializationStarted;
     private bool _modelInitializationInProgress;
     private bool _hotkeyActive;
+    private bool _skipAiActive;
     private bool _exiting;
     private int _cleanedUp;
 
@@ -83,6 +84,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _services.HotkeySource.Pressed += OnHotkeyPressed;
         _services.HotkeySource.Released += OnHotkeyReleased;
         _services.HotkeySource.Canceled += OnHotkeyCanceled;
+        _services.HotkeySource.SkipAiChanged += OnHotkeySkipAiChanged;
 
         _startupTimer = new System.Windows.Forms.Timer { Interval = 150 };
         _startupTimer.Tick += OnStartupTimerTick;
@@ -355,9 +357,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = _services.Controller.PressAsync(e.Language).AsTask();
     }
 
-    private void OnHotkeyReleased(object? sender, EventArgs e)
+    private void OnHotkeyReleased(object? sender, HotkeyReleasedEventArgs e)
     {
-        _ = _services.Controller.ReleaseAsync().AsTask();
+        _ = _services.Controller.ReleaseAsync(e.SkipTextPostProcessing).AsTask();
+    }
+
+    private void OnHotkeySkipAiChanged(object? sender, HotkeySkipAiChangedEventArgs e)
+    {
+        bool skip = e.SkipTextPostProcessing;
+        PostToUi(() =>
+        {
+            _skipAiActive = skip;
+            if (_lastState == VoiceInputState.Recording)
+            {
+                _overlay.ShowSkipAiNotice(skip);
+            }
+        });
     }
 
     private void OnHotkeyCanceled(object? sender, EventArgs e)
@@ -374,6 +389,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         VoiceInputState previous = _lastState;
         _lastState = e.State;
+        if (e.State != VoiceInputState.Recording)
+        {
+            _skipAiActive = false;
+        }
 
         switch (e.State)
         {
@@ -381,6 +400,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 if (_settings.ShowOverlay)
                 {
                     _overlay.ShowRecording(e.Language ?? InputLanguage.English);
+                    if (_skipAiActive)
+                    {
+                        _overlay.ShowSkipAiNotice(true);
+                    }
                 }
 
                 UpdateTrayStatus(e.Language is { } recordLanguage
@@ -617,6 +640,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _services.HotkeySource.Pressed -= OnHotkeyPressed;
         _services.HotkeySource.Released -= OnHotkeyReleased;
         _services.HotkeySource.Canceled -= OnHotkeyCanceled;
+        _services.HotkeySource.SkipAiChanged -= OnHotkeySkipAiChanged;
 
         try
         {

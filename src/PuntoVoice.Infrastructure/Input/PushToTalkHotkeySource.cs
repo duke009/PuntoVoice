@@ -29,6 +29,7 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
     private IntPtr _hookHandle;
     private int _hookError;
     private long _captureStartedAt;
+    private bool _controlDuringCapture;
     private volatile bool _running;
     private int _disposed;
 
@@ -40,9 +41,11 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
 
     public event EventHandler<HotkeyPressedEventArgs>? Pressed;
 
-    public event EventHandler? Released;
+    public event EventHandler<HotkeyReleasedEventArgs>? Released;
 
     public event EventHandler? Canceled;
+
+    public event EventHandler<HotkeySkipAiChangedEventArgs>? SkipAiChanged;
 
     public void Start()
     {
@@ -164,6 +167,15 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
                     // а собственный продублированный пробел для короткого нажатия — пропускаем.
                     if (data.dwExtraInfo != SpaceReplaySignature)
                     {
+                        bool isControlKey = data.vkCode is NativeMethods.VK_CONTROL
+                            or NativeMethods.VK_LCONTROL
+                            or NativeMethods.VK_RCONTROL;
+                        if (isDown && isControlKey && _gesture.IsCapturing && !_controlDuringCapture)
+                        {
+                            _controlDuringCapture = true;
+                            RaiseSkipAiChanged(true);
+                        }
+
                         HotkeyDecision decision;
                         if (isDown)
                         {
@@ -186,6 +198,7 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
                         if (decision.Action == HotkeyGestureAction.Start)
                         {
                             _captureStartedAt = Stopwatch.GetTimestamp();
+                            _controlDuringCapture = false;
                             InputLanguage language = _layoutProvider.GetForegroundLanguage();
                             RaisePressed(language);
                         }
@@ -194,6 +207,7 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
                             double heldMs = Stopwatch.GetElapsedTime(_captureStartedAt).TotalMilliseconds;
                             if (heldMs < QuickTapThresholdMs)
                             {
+                                _controlDuringCapture = false;
                                 // Короткий Shift+Space — это обычный пробел, а не голосовой ввод.
                                 RaiseCanceled();
                                 ScheduleSpaceReplay();
@@ -201,7 +215,9 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
                             }
                             else
                             {
-                                RaiseReleased();
+                                bool skipTextPostProcessing = _controlDuringCapture || IsControlDown();
+                                _controlDuringCapture = false;
+                                RaiseReleased(skipTextPostProcessing);
                             }
                         }
 
@@ -277,14 +293,58 @@ public sealed class PushToTalkHotkeySource : IHotkeySource
         }
     }
 
-    private void RaiseReleased()
+    private static bool IsControlDown() =>
+        NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL)
+        || NativeMethods.IsKeyDown(NativeMethods.VK_LCONTROL)
+        || NativeMethods.IsKeyDown(NativeMethods.VK_RCONTROL);
+
+    private void RaiseReleased(bool skipTextPostProcessing)
     {
-        InvokeSimpleEvent(Released, "Обработчик отпускания хоткея завершился с ошибкой.");
+        EventHandler<HotkeyReleasedEventArgs>? handler = Released;
+        if (handler is null)
+        {
+            return;
+        }
+
+        var args = new HotkeyReleasedEventArgs(skipTextPostProcessing);
+        foreach (Delegate subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<HotkeyReleasedEventArgs>)subscriber)(this, args);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Обработчик события отпускания клавиш завершился с ошибкой.", ex);
+            }
+        }
     }
 
     private void RaiseCanceled()
     {
-        InvokeSimpleEvent(Canceled, "Обработчик отмены хоткея завершился с ошибкой.");
+        InvokeSimpleEvent(Canceled, "Обработчик события отмены записи завершился с ошибкой.");
+    }
+
+    private void RaiseSkipAiChanged(bool skipTextPostProcessing)
+    {
+        EventHandler<HotkeySkipAiChangedEventArgs>? handler = SkipAiChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        var args = new HotkeySkipAiChangedEventArgs(skipTextPostProcessing);
+        foreach (Delegate subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<HotkeySkipAiChangedEventArgs>)subscriber)(this, args);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Обработчик события Ctrl во время записи завершился с ошибкой.", ex);
+            }
+        }
     }
 
     private void InvokeSimpleEvent(EventHandler? handler, string errorMessage)

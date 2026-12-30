@@ -70,7 +70,7 @@ Idle ──Press(lang)──► Recording ──Release──► Recognizing ─
 
 - `Recording`: `StartStreamingAsync` создаёт сессию TinyASR (если удалось), `WaveInAudioRecorder` шлёт `AudioDataAvailable`; контроллер делает `session.Push(samples)`. Сессия обрабатывает чанки и поднимает `PreviewChanged` → `TrayApplicationContext` обновляет `StatusOverlayForm.UpdatePreview`.
 - `Release`: запись останавливается; потоковая сессия закрывается (`DisposeAsync`), чтобы не тратить CPU; состояние меняется на `Recognizing`; вызывается `RecognizeAsync(clip)` — быстрый full-context проход через `tinyasr_file_*`.
-- `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR.
+- `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR. `PushToTalkHotkeySource` отслеживает нажатие `Ctrl` во время записи и при отпускании передаёт `SkipTextPostProcessing=true`; в этом случае LLM не вызывается и вставляется текст TinyASR.
 - `CancelAsync`: отменяет токен сессии (аудио/распознавание/LLM), закрывает потоковую сессию, сбрасывает состояние.
 
 ## 4. Потоковый предпросмотр
@@ -82,7 +82,7 @@ Idle ──Press(lang)──► Recording ──Release──► Recognizing ─
    - `commit`: слова добавляются в зафиксированный список;
    - `replace`: финальная замена (например, абзацы) — применяется при `finish`;
    - `eou`: игнорируется (используется VAD/end-of-turn внутри TinyASR).
-4. При изменении текста worker поднимает `PreviewChanged`; контроллер пересылает событие в UI-поток; оверлей показывает хвост текста (до ~70 символов) в расширенном состоянии `Recording`.
+4. При изменении текста worker поднимает `PreviewChanged`; контроллер пересылает событие в UI-поток; оверлей показывает весь текст с переносом на несколько строк, увеличивая высоту окна по мере роста текста (до 62% рабочей области экрана; если не помещается — начало с многоточием в конце).
 5. На release сессия отменяется; финальный текст берётся из `tinyasr_file_push/finish/next` по всему `AudioClip` (sliding window, beam=4). Это даёт точный результат и задержку ~0,1 с.
 
 ## 5. TinyASR: интеграция

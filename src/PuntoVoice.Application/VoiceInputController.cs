@@ -18,7 +18,8 @@ public sealed class VoiceInputController : IVoiceInputController
     private sealed record Command(
         CommandKind Kind,
         InputLanguage Language = InputLanguage.English,
-        TaskCompletionSource<bool>? Completion = null);
+        TaskCompletionSource<bool>? Completion = null,
+        bool SkipPostProcessing = false);
 
     private readonly IAudioRecorder _audioRecorder;
     private readonly ISpeechRecognizer _speechRecognizer;
@@ -133,11 +134,13 @@ public sealed class VoiceInputController : IVoiceInputController
         }
     }
 
-    public ValueTask ReleaseAsync()
+    public ValueTask ReleaseAsync(bool skipTextPostProcessing = false)
     {
         if (Volatile.Read(ref _disposed) == 0)
         {
-            _commands.Writer.TryWrite(new Command(CommandKind.Release));
+            _commands.Writer.TryWrite(new Command(
+                CommandKind.Release,
+                SkipPostProcessing: skipTextPostProcessing));
         }
 
         return default;
@@ -284,7 +287,7 @@ public sealed class VoiceInputController : IVoiceInputController
                             await HandlePressAsync(command.Language, command.Completion).ConfigureAwait(false);
                             break;
                         case CommandKind.Release:
-                            await HandleReleaseAsync().ConfigureAwait(false);
+                            await HandleReleaseAsync(command.SkipPostProcessing).ConfigureAwait(false);
                             break;
                         case CommandKind.Cancel:
                             await HandleCancelAsync().ConfigureAwait(false);
@@ -399,7 +402,7 @@ public sealed class VoiceInputController : IVoiceInputController
         completion?.TrySetResult(true);
     }
 
-    private async Task HandleReleaseAsync()
+    private async Task HandleReleaseAsync(bool skipTextPostProcessing)
     {
         if (State != VoiceInputState.Recording)
         {
@@ -513,7 +516,8 @@ public sealed class VoiceInputController : IVoiceInputController
             SetState(VoiceInputState.Idle, null);
             Notify(new UserNotification(
                 "Речь не распознана. Попробуйте сказать ещё раз чуть громче.",
-                NotificationSeverity.Warning));
+                NotificationSeverity.Warning,
+                ShowBalloon: false));
             return;
         }
 
@@ -524,7 +528,14 @@ public sealed class VoiceInputController : IVoiceInputController
             return;
         }
 
-        if (ShouldPostProcess(settings, text))
+        if (skipTextPostProcessing)
+        {
+            if (settings.UseTextPostProcessing)
+            {
+                _logger.Info("ИИ-улучшение текста пропущено: при отпускании удерживался Ctrl.");
+            }
+        }
+        else if (ShouldPostProcess(settings, text))
         {
             SetState(VoiceInputState.Polishing, language);
             string trimmed = text.Trim();
