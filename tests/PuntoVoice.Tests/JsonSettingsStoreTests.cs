@@ -34,7 +34,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.Equal(InjectionMode.UnicodeTyping, settings.InjectionMode);
         Assert.False(settings.LaunchAtStartup);
-        Assert.True(settings.UseTextPostProcessing);
+        Assert.False(settings.UseTextPostProcessing);
+        Assert.False(settings.PressEnterAfterInsert);
     }
 
     [Fact]
@@ -50,6 +51,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
             ShowOverlay = false,
             LaunchAtStartup = true,
             UseGpu = false,
+            UseTextPostProcessing = true,
+            PressEnterAfterInsert = true,
             InputDeviceNumber = 2,
             MinRecordingDurationMs = 700,
             ThreadCount = 6,

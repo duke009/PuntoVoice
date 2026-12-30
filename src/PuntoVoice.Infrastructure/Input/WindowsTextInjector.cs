@@ -33,6 +33,18 @@ public sealed class WindowsTextInjector : ITextInjector
             : InjectViaUnicodeAsync(text, cancellationToken);
     }
 
+    public async Task PressEnterAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+
+        var inputs = new List<NativeMethods.INPUT>(2);
+        AppendEnter(inputs);
+        FlushInputs(inputs);
+
+        await Task.Delay(15, cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task InjectViaUnicodeAsync(string text, CancellationToken cancellationToken)
     {
         var inputs = new List<NativeMethods.INPUT>(InputsPerBatch + 4);

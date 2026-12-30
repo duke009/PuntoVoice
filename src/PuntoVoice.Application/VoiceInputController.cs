@@ -616,6 +616,28 @@ public sealed class VoiceInputController : IVoiceInputController
             return;
         }
 
+        if (settings.PressEnterAfterInsert)
+        {
+            try
+            {
+                await _textInjector.PressEnterAsync(sessionCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.Info("Нажатие Enter отменено.");
+                ResetSession();
+                SetState(VoiceInputState.Idle, null);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Текст вставлен, но не удалось нажать Enter.", ex);
+                Notify(new UserNotification(
+                    "Текст вставлен, но Enter нажать не удалось: " + ex.Message,
+                    NotificationSeverity.Warning));
+            }
+        }
+
         _logger.Info(
             $"Готово: язык={language.ToShortLabel()}, аудио={clip.Duration.TotalSeconds:F2} с, " +
             $"распознавание={recognitionMs:F0} мс, символов={text.Length}, режим={settings.InjectionMode}.");

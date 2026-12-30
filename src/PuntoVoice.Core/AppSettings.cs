@@ -22,7 +22,9 @@ public sealed record AppSettings
 
     public bool UseGpu { get; init; } = true;
 
-    public bool UseTextPostProcessing { get; init; } = true;
+    public bool UseTextPostProcessing { get; init; }
+
+    public bool PressEnterAfterInsert { get; init; }
 
     public int TextPostProcessingTimeoutMs { get; init; } = 8_000;
 

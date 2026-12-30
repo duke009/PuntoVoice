@@ -17,6 +17,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _reloadModelItem;
+    private readonly ToolStripMenuItem _pressEnterItem;
     private readonly ToolStripMenuItem _startupItem;
     private readonly StatusOverlayForm _overlay;
     private readonly Icon _trayIcon;
@@ -49,6 +50,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _reloadModelItem = new ToolStripMenuItem("Перезагрузить модель распознавания") { Enabled = false };
         _reloadModelItem.Click += async (_, _) => await ReloadModelAsync();
 
+        _pressEnterItem = new ToolStripMenuItem("Нажимать Enter после вставки")
+        {
+            Enabled = false,
+            CheckOnClick = true
+        };
+        _pressEnterItem.Click += async (_, _) => await TogglePressEnterAsync();
+
         _startupItem = new ToolStripMenuItem("Запускать при входе в Windows") { Enabled = false };
         _startupItem.Click += async (_, _) => await ToggleStartupAsync();
 
@@ -62,6 +70,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             new ToolStripSeparator(),
             _settingsItem,
             _reloadModelItem,
+            _pressEnterItem,
             _startupItem,
             new ToolStripSeparator(),
             exitItem
@@ -167,6 +176,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _settingsItem.Enabled = true;
         _reloadModelItem.Enabled = true;
+        _pressEnterItem.Enabled = true;
+        _pressEnterItem.Checked = _settings.PressEnterAfterInsert;
         _startupItem.Enabled = true;
         UpdateStartupMenu();
 
@@ -288,6 +299,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _settingsItem.Enabled = true;
                 _reloadModelItem.Enabled = true;
                 _settings = _services.Controller.CurrentSettings;
+                _pressEnterItem.Checked = _settings.PressEnterAfterInsert;
                 UpdateStartupMenu();
 
                 if (!_settings.ShowOverlay)
@@ -313,6 +325,40 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     "PuntoVoice",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
+            });
+        }
+    }
+
+    private async Task TogglePressEnterAsync()
+    {
+        bool enable = _pressEnterItem.Checked;
+        _pressEnterItem.Enabled = false;
+
+        try
+        {
+            AppSettings updated = _services.Controller.CurrentSettings with { PressEnterAfterInsert = enable };
+            await _services.Controller.UpdateSettingsAsync(updated).ConfigureAwait(false);
+
+            PostToUi(() =>
+            {
+                _settings = _services.Controller.CurrentSettings;
+                _pressEnterItem.Checked = _settings.PressEnterAfterInsert;
+                _pressEnterItem.Enabled = true;
+                HandleNotificationOnUi(new UserNotification(
+                    enable
+                        ? "После вставки текста будет нажиматься Enter."
+                        : "Автонажатие Enter после вставки выключено.",
+                    NotificationSeverity.Info,
+                    ShowBalloon: false));
+            });
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Error("Не удалось переключить автонажатие Enter.", ex);
+            PostToUi(() =>
+            {
+                _pressEnterItem.Checked = !enable;
+                _pressEnterItem.Enabled = true;
             });
         }
     }

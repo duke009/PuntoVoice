@@ -28,7 +28,7 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 | `InputLanguage`, `InputLanguageExtensions` | `Russian`/`English`, код распознавания (`ru`/`en`), определение по `LANGID`. |
 | `VoiceInputState` | `Idle`, `Recording`, `Recognizing`, `Polishing`, `Injecting`. |
 | `AudioClip`, `AudioMath` | PCM 16 кГц моно, RMS/peak. |
-| `AppSettings` | Настройки и `Normalize()`; `UseGpu` — только для LLM, `UseTextPostProcessing` — включение LLM. |
+| `AppSettings` | Настройки и `Normalize()`; `UseGpu` — только для LLM, `UseTextPostProcessing` — включение LLM (по умолчанию `false`), `PressEnterAfterInsert` — нажатие Enter после вставки (по умолчанию `false`). |
 | `Transcript`, `ModelProgress`, `UserNotification` | Результат распознавания, прогресс модели, уведомления. |
 
 ### Application
@@ -55,7 +55,7 @@ PuntoVoice.App             (net8.0-windows, WinForms → Core, Application, Infr
 | `LlamaTextPostProcessor` | LLamaSharp 0.25 + Vulkan, модели Vikhr-Qwen-2.5-1.5B (RU) / Qwen2.5-1.5B (EN), ChatML-промпт, greedy, одна модель в памяти. `IsAvailable=false` после ошибки загрузки Vulkan. |
 | `TextModelManager` / `TextModelCatalog` | Параллельное скачивание GGUF из ModelScope. |
 | `WaveInAudioRecorder` | NAudio `WaveInEvent`, 16 кГц/моно/16 бит; на каждый буфер 50 мс отдаёт `LevelChanged` и `AudioDataAvailable`. |
-| `WindowsTextInjector` | Unicode `SendInput` или Clipboard + `Ctrl+V` с восстановлением буфера. |
+| `WindowsTextInjector` | Unicode `SendInput` или Clipboard + `Ctrl+V` с восстановлением буфера; `PressEnterAsync` нажимает `Enter` через `SendInput` (используется при `PressEnterAfterInsert`). |
 | `PushToTalkHotkeySource` | Отдельный поток + `WH_KEYBOARD_LL`, дублирует короткий тап как пробел. |
 | `JsonSettingsStore`, `RollingFileLogger`, `RegistryStartupManager`, `AppPaths` | Настройки, логи, автозапуск, пути. |
 
@@ -72,6 +72,7 @@ Idle ──Press(lang)──► Recording ──Release──► Recognizing ─
 - `Release`: запись останавливается; потоковая сессия закрывается (`DisposeAsync`), чтобы не тратить CPU; состояние меняется на `Recognizing`; вызывается `RecognizeAsync(clip)` — быстрый full-context проход через `tinyasr_file_*`.
 - `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR. `PushToTalkHotkeySource` отслеживает нажатие `Ctrl` во время записи: сразу поднимает `SkipAiChanged(true)` (Tray показывает в оверлее перечёркнутый значок `AI` и подпись «Ctrl — без ИИ-улучшения»), а при отпускании передаёт `SkipTextPostProcessing=true`; в этом случае LLM не вызывается и вставляется текст TinyASR.
 - Уведомление «Речь не распознана» отправляется с `ShowBalloon: false` — показывается только экранный попап, без Windows balloon.
+- `Injecting`: после успешной вставки, если `PressEnterAfterInsert` включён (чекбокс в настройках или контекстном меню трея), вызывается `ITextInjector.PressEnterAsync`. Ошибка Enter логируется и показывается предупреждением, но не отменяет уже вставленный текст.
 - `CancelAsync`: отменяет токен сессии (аудио/распознавание/LLM), закрывает потоковую сессию, сбрасывает состояние.
 
 ## 4. Потоковый предпросмотр
@@ -114,6 +115,6 @@ Idle ──Press(lang)──► Recording ──Release──► Recognizing ─
 
 ## 8. Тестирование
 
-- 99 юнит-тестов xUnit: state machine, streaming preview (Push → PreviewChanged → fallback/финальный текст), guardrails, настройки, каталог/менеджер TinyASR (скачивание, gzip, ошибки, кэш), жест, форматтер, аудио.
+- 103 юнит-теста xUnit: state machine, streaming preview (Push → PreviewChanged → fallback/финальный текст), guardrails, настройки, автонажатие Enter (вкл/выкл/ошибка), пропуск ИИ по Ctrl, каталог/менеджер TinyASR (скачивание, gzip, ошибки, кэш), жест, форматтер, аудио.
 - PoC (`poc/TinyAsr`): P/Invoke к `tinyasr.dll`, file/streaming замеры на TTS-примерах RU/EN, сравнение с Whisper small/base (Vulkan). PoC LLM — `poc/TextPolishing`.
 - Нативные библиотеки и реальный микрофон в CI не тестируются; проверка выполняется вручную на Windows с реальным аудио.

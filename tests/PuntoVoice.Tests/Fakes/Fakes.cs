@@ -240,12 +240,19 @@ internal sealed class FakeStreamingSpeechSession : IStreamingSpeechSession
 internal sealed class FakeTextInjector : ITextInjector
 {
     private int _calls;
+    private int _pressEnterCalls;
 
     public int Calls => Volatile.Read(ref _calls);
 
+    public int PressEnterCalls => Volatile.Read(ref _pressEnterCalls);
+
     public ConcurrentQueue<(string Text, InjectionMode Mode)> Injections { get; } = new();
 
+    public ConcurrentQueue<string> Events { get; } = new();
+
     public Exception? ExceptionToThrow { get; set; }
+
+    public Exception? EnterExceptionToThrow { get; set; }
 
     public Task InjectAsync(string text, InjectionMode mode, CancellationToken cancellationToken = default)
     {
@@ -258,6 +265,21 @@ internal sealed class FakeTextInjector : ITextInjector
         }
 
         Injections.Enqueue((text, mode));
+        Events.Enqueue("inject");
+        return Task.CompletedTask;
+    }
+
+    public Task PressEnterAsync(CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _pressEnterCalls);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (EnterExceptionToThrow is not null)
+        {
+            throw EnterExceptionToThrow;
+        }
+
+        Events.Enqueue("enter");
         return Task.CompletedTask;
     }
 }

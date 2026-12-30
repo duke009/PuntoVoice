@@ -601,6 +601,80 @@ public sealed class VoiceInputControllerTests
     }
 
     [Fact]
+    public async Task PressRelease_WithPressEnterOption_PressesEnterAfterInjection()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            AppendTrailingSpace = true,
+            UseTextPostProcessing = false,
+            PressEnterAfterInsert = true
+        });
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.PressEnterCalls == 1,
+            description: "текст вставлен, Enter нажат, состояние Idle");
+
+        Assert.Equal("привет мир ", Assert.Single(harness.Injector.Injections).Text);
+        Assert.Equal(new[] { "inject", "enter" }, harness.Injector.Events.ToArray());
+    }
+
+    [Fact]
+    public async Task PressRelease_WithoutPressEnterOption_DoesNotPressEnter()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            UseTextPostProcessing = false
+        });
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "текст вставлен, состояние Idle");
+
+        Assert.Equal(0, harness.Injector.PressEnterCalls);
+        Assert.Equal(new[] { "inject" }, harness.Injector.Events.ToArray());
+    }
+
+    [Fact]
+    public async Task PressRelease_WhenEnterFails_StillInsertsAndNotifies()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            UseTextPostProcessing = false,
+            PressEnterAfterInsert = true
+        });
+        harness.Injector.EnterExceptionToThrow = new InvalidOperationException("не удалось нажать Enter");
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle
+                  && harness.Notifier.HasMessage(NotificationSeverity.Warning, "Текст вставлен, но Enter"),
+            description: "текст вставлен, показано предупреждение о Enter");
+
+        Assert.Equal("привет мир ", Assert.Single(harness.Injector.Injections).Text);
+        Assert.Equal(1, harness.Injector.PressEnterCalls);
+    }
+
+    [Fact]
     public async Task ReleaseWithCtrlHeld_SkipsAiPolishing_AndInjectsRawText()
     {
         await using var harness = new Harness(new AppSettings

@@ -14,7 +14,8 @@ public sealed class AppSettingsTests
         Assert.True(normalized.ShowOverlay);
         Assert.False(normalized.LaunchAtStartup);
         Assert.True(normalized.UseGpu);
-        Assert.True(normalized.UseTextPostProcessing);
+        Assert.False(normalized.UseTextPostProcessing);
+        Assert.False(normalized.PressEnterAfterInsert);
         Assert.Equal(8_000, normalized.TextPostProcessingTimeoutMs);
         Assert.Equal(-1, normalized.InputDeviceNumber);
         Assert.Equal(350, normalized.MinRecordingDurationMs);

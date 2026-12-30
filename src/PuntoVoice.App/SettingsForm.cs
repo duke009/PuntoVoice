@@ -15,6 +15,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _startupCheck;
     private readonly CheckBox _gpuCheck;
     private readonly CheckBox _textPolishCheck;
+    private readonly CheckBox _pressEnterCheck;
     private readonly Icon _icon;
 
     public SettingsForm(
@@ -29,7 +30,7 @@ internal sealed class SettingsForm : Form
         Icon = _icon;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(248, 249, 252);
-        ClientSize = new Size(S(700f), S(520f));
+        ClientSize = new Size(S(700f), S(560f));
         Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -41,13 +42,13 @@ internal sealed class SettingsForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 12,
+            RowCount = 13,
             Padding = new Padding(S(22f), S(18f), S(22f), S(18f))
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(230f)));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        for (int row = 0; row < 10; row++)
+        for (int row = 0; row < 11; row++)
         {
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
@@ -175,6 +176,16 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(_textPolishCheck, 0, 9);
         layout.SetColumnSpan(_textPolishCheck, 2);
 
+        _pressEnterCheck = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _original.PressEnterAfterInsert,
+            Margin = new Padding(S(3f), S(4f), S(3f), S(2f)),
+            Text = "Нажимать Enter после вставки текста (отправлять сообщение в чатах)"
+        };
+        layout.Controls.Add(_pressEnterCheck, 0, 10);
+        layout.SetColumnSpan(_pressEnterCheck, 2);
+
         var saveButton = new Button
         {
             AutoSize = false,
@@ -209,7 +220,7 @@ internal sealed class SettingsForm : Form
         buttonsPanel.Controls.Add(saveButton);
         buttonsPanel.Controls.Add(cancelButton);
 
-        layout.Controls.Add(buttonsPanel, 0, 11);
+        layout.Controls.Add(buttonsPanel, 0, 12);
         layout.SetColumnSpan(buttonsPanel, 2);
 
         Controls.Add(layout);
@@ -316,7 +327,8 @@ internal sealed class SettingsForm : Form
             ShowOverlay = _overlayCheck.Checked,
             LaunchAtStartup = _startupCheck.Checked,
             UseGpu = _gpuCheck.Checked,
-            UseTextPostProcessing = _textPolishCheck.Checked
+            UseTextPostProcessing = _textPolishCheck.Checked,
+            PressEnterAfterInsert = _pressEnterCheck.Checked
         }).Normalize();
 
         DialogResult = DialogResult.OK;
