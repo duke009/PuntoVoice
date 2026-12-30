@@ -601,6 +601,35 @@ public sealed class VoiceInputControllerTests
     }
 
     [Fact]
+    public async Task PressRelease_WithParagraphBreaks_InjectsSingleLineWithoutEnter()
+    {
+        await using var harness = new Harness(new AppSettings
+        {
+            MinRecordingDurationMs = 100,
+            SilenceRmsThreshold = 0.001,
+            ThreadCount = 2,
+            AppendTrailingSpace = true,
+            UseTextPostProcessing = false,
+            PressEnterAfterInsert = false
+        });
+        harness.Recognizer.ResultFactory = (_, _) => "Первое предложение.\n\nВторое предложение.\nТретье предложение.";
+
+        await harness.Controller.InitializeAsync();
+        Assert.True(await harness.Controller.PressAsync(InputLanguage.Russian));
+        await harness.Controller.ReleaseAsync();
+
+        await TestWait.UntilAsync(
+            () => harness.Controller.State == VoiceInputState.Idle && harness.Injector.Calls == 1,
+            description: "длинный текст вставлен одной строкой");
+
+        string injected = Assert.Single(harness.Injector.Injections).Text;
+        Assert.Equal("Первое предложение. Второе предложение. Третье предложение. ", injected);
+        Assert.DoesNotContain('\n', injected);
+        Assert.DoesNotContain('\r', injected);
+        Assert.Equal(0, harness.Injector.PressEnterCalls);
+    }
+
+    [Fact]
     public async Task PressRelease_WithPressEnterOption_PressesEnterAfterInjection()
     {
         await using var harness = new Harness(new AppSettings

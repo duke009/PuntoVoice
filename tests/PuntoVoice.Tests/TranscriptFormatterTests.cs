@@ -37,10 +37,12 @@ public sealed class TranscriptFormatterTests
     }
 
     [Fact]
-    public void Format_NormalizesNewlinesAndSpacesAroundThem()
+    public void Format_FlattensParagraphBreaksToSingleLine()
     {
-        string result = TranscriptFormatter.Format("Первая строка \r\n  вторая\tстрока\r\n\r\n\r\nТретья", appendTrailingSpace: false);
-        Assert.Equal("Первая строка\nвторая строка\n\nТретья", result);
+        string result = TranscriptFormatter.Format("Привет,   мир! \r\n  Сегодня\tхорошо\r\n\r\n\r\nПока", appendTrailingSpace: false);
+        Assert.Equal("Привет, мир! Сегодня хорошо Пока", result);
+        Assert.DoesNotContain('\n', result);
+        Assert.DoesNotContain('\r', result);
     }
 
     [Fact]

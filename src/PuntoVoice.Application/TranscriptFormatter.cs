@@ -9,9 +9,6 @@ public static partial class TranscriptFormatter
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex MultiSpaceRegex = new(@"[ \t]{2,}", RegexOptions.Compiled);
-    private static readonly Regex SpaceBeforeNewlineRegex = new(@"[ \t]+\n", RegexOptions.Compiled);
-    private static readonly Regex SpaceAfterNewlineRegex = new(@"\n[ \t]+", RegexOptions.Compiled);
-    private static readonly Regex MultiNewlineRegex = new(@"\n{3,}", RegexOptions.Compiled);
 
     public static string Format(string? rawText, bool appendTrailingSpace = true)
     {
@@ -20,21 +17,21 @@ public static partial class TranscriptFormatter
             return string.Empty;
         }
 
-        string text = rawText
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace('\r', '\n')
-            .Trim();
+        string text = rawText.Trim();
 
         if (NonSpeechOnlyRegex.IsMatch(text))
         {
             return string.Empty;
         }
 
-        text = text.Replace('\t', ' ');
-        text = MultiSpaceRegex.Replace(text, " ");
-        text = SpaceBeforeNewlineRegex.Replace(text, "\n");
-        text = SpaceAfterNewlineRegex.Replace(text, "\n");
-        text = MultiNewlineRegex.Replace(text, "\n\n").Trim();
+        // Диктовка всегда вставляется одной строкой: переносы абзацев TinyASR
+        // превращались бы в Enter и отправляли сообщение в мессенджерах раньше времени.
+        text = text
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Replace('\t', ' ');
+        text = MultiSpaceRegex.Replace(text, " ").Trim();
 
         if (text.Length == 0)
         {
