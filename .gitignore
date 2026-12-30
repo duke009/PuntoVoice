@@ -39,3 +39,10 @@ secrets.json
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Downloaded model files
+*.bin
+*.tzf
+*.onnx
+*.tpar
+*.gguf

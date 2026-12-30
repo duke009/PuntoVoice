@@ -70,7 +70,8 @@ Idle ──Press(lang)──► Recording ──Release──► Recognizing ─
 
 - `Recording`: `StartStreamingAsync` создаёт сессию TinyASR (если удалось), `WaveInAudioRecorder` шлёт `AudioDataAvailable`; контроллер делает `session.Push(samples)`. Сессия обрабатывает чанки и поднимает `PreviewChanged` → `TrayApplicationContext` обновляет `StatusOverlayForm.UpdatePreview`.
 - `Release`: запись останавливается; потоковая сессия закрывается (`DisposeAsync`), чтобы не тратить CPU; состояние меняется на `Recognizing`; вызывается `RecognizeAsync(clip)` — быстрый full-context проход через `tinyasr_file_*`.
-- `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR. `PushToTalkHotkeySource` отслеживает нажатие `Ctrl` во время записи и при отпускании передаёт `SkipTextPostProcessing=true`; в этом случае LLM не вызывается и вставляется текст TinyASR.
+- `Polishing`: если `UseTextPostProcessing && UseGpu && session.IsAvailable` и слов ≥ 4, вызывается LLM; ответ проверяется guardrails; при отказе/ошибке/таймауте (8 с) остаётся текст TinyASR. `PushToTalkHotkeySource` отслеживает нажатие `Ctrl` во время записи: сразу поднимает `SkipAiChanged(true)` (Tray показывает в оверлее перечёркнутый значок `AI` и подпись «Ctrl — без ИИ-улучшения»), а при отпускании передаёт `SkipTextPostProcessing=true`; в этом случае LLM не вызывается и вставляется текст TinyASR.
+- Уведомление «Речь не распознана» отправляется с `ShowBalloon: false` — показывается только экранный попап, без Windows balloon.
 - `CancelAsync`: отменяет токен сессии (аудио/распознавание/LLM), закрывает потоковую сессию, сбрасывает состояние.
 
 ## 4. Потоковый предпросмотр
